@@ -59,22 +59,49 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 .mc .info{font-size:14px;margin:3px 0}.mc.rec{border-color:#7c93f5;box-shadow:0 0 0 3px #eef2ff}
 .pill.good{background:#e6f7ee;color:var(--ok)}.pill.slow{background:#fff4de;color:var(--warn)}.pill.low{background:#fde8e6;color:var(--bad)}.pill.rec{background:#4263eb;color:#fff}.pill.dim{background:#eceff5;color:var(--mute)}
 .split{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}@media(max-width:860px){.split{grid-template-columns:1fr}}
+
+/* ===== 앱 셸: 왼쪽 메뉴 + 오른쪽 작업 화면 (웹페이지처럼 길게 스크롤되지 않게) ===== */
+html,body{height:100%;overflow:hidden}
+body{display:grid;grid-template-columns:232px minmax(0,1fr)}
+#side{background:#1b2140;color:#dfe4ff;display:flex;flex-direction:column;gap:4px;padding:16px 12px;height:100vh;overflow:auto}
+#side .logo{font-size:19px;padding:6px 10px 16px;cursor:pointer;color:#fff}#side .logo b{margin-left:2px}#side .ver{display:block;font-size:11px;color:#8d97c9;margin:2px 0 0 28px}
+#side .nav{background:transparent;color:#cfd6ff;text-align:left;padding:11px 14px;border-radius:10px;font-weight:600;font-size:15px}
+#side .nav:hover{background:#2a3362;color:#fff}#side .nav.on{background:#3a4890;color:#fff}
+#side #setup{background:#242c57;border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.45}
+#side #setup .sh{font-weight:700;color:#fff;margin-bottom:4px}#side #setup small{font-weight:400;color:#9aa4d6}
+#side #setup ul{margin:0;padding:0;list-style:none}#side #setup li{margin:5px 0}
+#side #setup .bad{color:#ff9d94}#side #setup .ok{color:#6fe3a5}#side #setup .warn{color:#ffcf70}#side #setup .mute{color:#9aa4d6;font-size:12px}
+#side #setup button.small{padding:3px 9px;font-size:12px}
+main{height:100vh;overflow:auto;max-width:none;margin:0;padding:0}
+main>section{padding:22px 30px 40px}
+#updateBanner{margin:14px 30px 0}
+.ptop{position:sticky;top:-22px;z-index:15;background:var(--bg);margin:-22px -30px 14px;padding:16px 30px 6px;border-bottom:1px solid var(--line)}
+.ptop .stepper{margin-bottom:8px}
+#home{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:18px;align-items:start}
+#home .card{margin:0}
+#projList{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+#projList .proj{margin:0}
+#sents{max-height:calc(100vh - 400px)!important;min-height:200px}
+#s4 .bubble{padding:6px 12px;margin-bottom:8px;font-size:14px}#s4 #wave{height:110px}#s4 .card{padding:14px 18px}#editor{max-height:calc(100vh - 290px);overflow:auto}
+@media(max-width:900px){body{grid-template-columns:64px 1fr}#side .nav{font-size:0}#side .nav::first-letter{font-size:18px}#side .logo b,#side .ver,#side #setup{display:none}#home{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button><button class="sec" onclick="showModels()">🧩 모델</button><button class="sec" id="btnUpd" onclick="manualUpdate()">🔄 업데이트 확인</button></header>
+<aside id="side">
+  <div class="logo" onclick="goHome()">🎧 <b>VoxForge</b><span class="ver" id="ver"></span></div>
+  <button class="nav" id="navHome" onclick="goHome()">📚 내 책</button>
+  <button class="nav" id="navModels" onclick="showModels()">🧩 모델 · 비교</button>
+  <button class="nav" id="btnUpd" onclick="manualUpdate()">🔄 업데이트 확인</button>
+  <div class="grow"></div>
+  <section id="setup" class="hide">
+    <div class="sh">🧰 준비 상태 <small>(자동으로 받는 중)</small></div>
+    <ul><li id="stModel"></li><li id="stFfmpeg"></li><li id="stAsr"></li></ul>
+  </section>
+</aside>
 <main>
 <div id="updateBanner" class="banner hide"><div class="row"><div class="grow" id="updMsg"></div><button class="small" id="updBtn" onclick="installUpdate()">지금 업데이트</button><button class="small sec" onclick="$('updateBanner').classList.add('hide')">닫기</button></div><div class="mute" id="updNotes"></div></div>
 
-<!-- 준비 -->
-<section id="setup" class="card hide">
-  <h2>🧰 처음 한 번만 준비하면 돼요</h2>
-  <div class="mute">필요한 것은 <b>자동으로 받고 있어요.</b> 끝날 때까지 기다리거나, 아래에서 진행 상황을 볼 수 있어요.</div>
-  <ol style="padding-left:20px;margin:8px 0">
-    <li id="stModel"></li><li id="stFfmpeg"></li><li id="stAsr"></li>
-  </ol>
-  <div class="mute">더 많은 모델은 위쪽 <b>🧩 모델</b> 메뉴에서 받고 비교해 볼 수 있어요.</div>
-</section>
+
 
 <!-- 홈 = 1단계 책 넣기 -->
 <section id="home">
@@ -114,8 +141,8 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 
 <!-- 프로젝트 -->
 <section id="proj" class="hide">
-  <div class="row" style="margin-bottom:8px"><h2 id="pName" class="grow" style="margin:0;font-size:22px"></h2><span id="pStat" class="pill"></span></div>
-  <div class="stepper" id="stepper"></div>
+  <div class="ptop"><div class="row" style="margin-bottom:8px"><h2 id="pName" class="grow" style="margin:0;font-size:22px"></h2><span id="pStat" class="pill"></span></div>
+  <div class="stepper" id="stepper"></div></div>
 
   <!-- ② 목소리 정하기 -->
   <div id="s2" class="stp">
@@ -236,7 +263,7 @@ const $=id=>document.getElementById(id);
 let dlActive=false,modelsOpen=false,env=null,cur=null,pendingFile=null,lastJobState=null,step=2,proj=null,chars=[],tl=null,sel=new Set(),lastSel=null,playId=null;
 const STEPS=['책 넣기','목소리 정하기','소리 만들기','듣고 고치기','완성하기'];
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),4200)}
-async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
+async function api(path,opt){let r;try{r=await fetch(path,opt)}catch(e){throw new Error('프로그램과 연결이 끊어졌어요. 창을 닫고 바탕화면의 VoxForge를 다시 열어 주세요.')}let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
 const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P=()=>'/api/projects/'+encodeURIComponent(cur);
@@ -262,7 +289,7 @@ async function loadEnv(){
 $('voice').addEventListener('change',e=>localStorage.setItem('voice',e.target.value));
 
 /* ---------- 홈 ---------- */
-function goHome(){cur=null;modelsOpen=false;$('models').classList.add('hide');$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
+function goHome(){setNav('navHome');cur=null;modelsOpen=false;$('models').classList.add('hide');$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
 async function loadProjects(){const {projects}=await api('/api/projects');
   $('projList').innerHTML=projects.length?projects.map(p=>`<div class="proj" onclick="openProject(decodeURIComponent('${encodeURIComponent(p.name)}'))"><b class="grow">${esc(p.name)}</b>${p.exported?'<span class="pill ok">완성</span>':''}<span>›</span></div>`).join(''):'아직 없어요. 위에서 책 파일을 골라 보세요!'}
 const drop=$('drop');
@@ -279,7 +306,7 @@ async function createProject(){if(!pendingFile)return;const name=$('newName').va
   catch(e){toast(e.message)}finally{$('btnCreate').disabled=false;$('btnCreate').textContent='시작하기'}}
 
 /* ---------- 프로젝트/스텝 ---------- */
-async function openProject(name){cur=name;modelsOpen=false;$('models').classList.add('hide');$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
+async function openProject(name){setNav('navHome');cur=name;modelsOpen=false;$('models').classList.add('hide');$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
   const c=proj.counts;goStep((c.Passed||0)+(c.Warning||0)>0?4:2)}
 function goStep(n){step=n;[2,3,4,5].forEach(i=>$('s'+i).classList.toggle('hide',i!==n));renderStepper();
   if(n===2){renderAi();loadChars();loadDialogue()}if(n===3)renderBuildSummary();if(n===4)loadTimeline();if(n===5)renderFinal()}
@@ -397,7 +424,8 @@ async function cmpRun(){const b=$('btnCmp');b.disabled=true;b.textContent='만�
   catch(e){$('cmpOut').innerHTML='<span class="bad">❌ '+esc(e.message)+'</span>'}finally{b.disabled=false;b.textContent='▶ 비교하기'}}
 function cmpReveal(){const t=document.querySelector('#cmpOut table');[...t.rows].slice(1).forEach((tr,n)=>{const x=window._cmpRows[window._cmpOrder[n]];tr.cells[0].textContent+=' = '+x.voice+' (품질 '+x.steps+', RTF '+x.rtf.toFixed(2)+')'})}
 cmpDraw();
-function showModels(){cur=null;modelsOpen=true;$('home').classList.add('hide');$('proj').classList.add('hide');$('models').classList.remove('hide');loadModels()}
+function setNav(n){['navHome','navModels'].forEach(i=>$(i).classList.toggle('on',i===n))}
+function showModels(){setNav('navModels');cur=null;modelsOpen=true;$('home').classList.add('hide');$('proj').classList.add('hide');$('models').classList.remove('hide');loadModels()}
 const FIT={good:['내 PC에 맞음','good'],slow:['느릴 수 있음','slow'],low:['메모리 부족 위험','low']};
 const gb=mb=>mb>=1000?(mb/1000).toFixed(1)+'GB':mb+'MB';
 async function loadModels(){M=await api('/api/models');const h=M.hardware;
@@ -464,7 +492,7 @@ async function poll(){try{const {job}=await api('/api/job');const running=job&&j
     if(job.kind==='edit'&&tl){const keep=[...sel];await loadTimeline(tl.chapter);sel=new Set(keep);renderSents();drawWave();showEditor()}}
   lastJobState=job?job.state:null}catch(e){}}
 setInterval(()=>{if(dlActive||modelsOpen)(modelsOpen?loadModels():Promise.resolve()).then(()=>dlActive&&loadEnv())},1500);setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
-(async()=>{await loadEnv();await loadProjects();poll();checkUpdate();setInterval(checkUpdate,6*3600*1000)})();
+setNav('navHome');(async()=>{await loadEnv();await loadProjects();poll();checkUpdate();setInterval(checkUpdate,6*3600*1000)})();
 </script>
 </body>
 </html>

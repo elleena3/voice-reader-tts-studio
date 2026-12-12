@@ -1230,7 +1230,7 @@ pub async fn run() -> Result<()> {
             if std::env::var_os("VOXFORGE_KEEP_ALIVE").is_some() { continue; }
             let busy = app2.job.lock().unwrap().as_ref().is_some_and(|j| j.state == "running");
             let last = *app2.last_ping.lock().unwrap();
-            let idle = match last { Some(t) => t.elapsed() > Duration::from_secs(45), None => started.elapsed() > Duration::from_secs(120) };
+            let idle = match last { Some(t) => t.elapsed() > Duration::from_secs(300), None => started.elapsed() > Duration::from_secs(120) };
             if idle && !busy { std::process::exit(0); }
         }
     });
