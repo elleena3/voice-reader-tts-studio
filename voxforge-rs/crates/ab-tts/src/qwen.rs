@@ -2,6 +2,7 @@
 //! * `base` 모델 + `anchor_wav_path`/`anchor_transcript` → 제로샷 **음성 클로닝**
 //! * `customvoice` 모델 + `preset_voice`(예: `sohee`) → 이름 있는 화자
 //! * `voicedesign` 모델 + `instruct` → 속성 설명 기반 보이스 생성(1.7B 전용)
+//!
 //! 출력은 24kHz 모노 WAV. 호출마다 모델을 다시 로드하므로 느리다(상주 서버 `tts-server`는 후속 과제).
 
 use crate::{AudioBuffer, SynthRequest, TtsEngine};
@@ -16,6 +17,8 @@ pub struct QwenCliEngine {
     /// voicedesign 모델용 속성 지시문(예: "female, young adult, soft voice")
     pub instruct: Option<String>,
     pub id: String,
+    /// 공유 라이브러리 검색 경로(LD_LIBRARY_PATH에 추가). 소스 빌드 산출물(`build/`, `build/ggml/src`)용
+    pub lib_dirs: Vec<PathBuf>,
 }
 
 pub fn lang_name(code: &str) -> &'static str {
@@ -68,8 +71,9 @@ impl TtsEngine for QwenCliEngine {
         };
         let args = self.build_args(req, &out, ref_txt.as_deref());
         let (bin, text) = (self.bin.clone(), req.text.clone());
+        let ld = std::env::join_paths(self.lib_dirs.iter().cloned().chain(std::env::var_os("LD_LIBRARY_PATH").into_iter().flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())))?;
         let res = tokio::task::spawn_blocking(move || -> Result<std::process::Output> {
-            let mut child = std::process::Command::new(bin).args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+            let mut child = std::process::Command::new(bin).args(args).env("LD_LIBRARY_PATH", ld).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
             child.stdin.take().unwrap().write_all(text.as_bytes())?;
             Ok(child.wait_with_output()?)
         })
@@ -103,7 +107,7 @@ mod tests {
     use std::path::Path;
 
     fn eng(talker: &str) -> QwenCliEngine {
-        QwenCliEngine { bin: "qwen-tts".into(), talker: talker.into(), codec: "c.gguf".into(), instruct: None, id: "qwen3tts".into() }
+        QwenCliEngine { bin: "qwen-tts".into(), talker: talker.into(), codec: "c.gguf".into(), instruct: None, id: "qwen3tts".into(), lib_dirs: vec![] }
     }
     fn req() -> SynthRequest {
         SynthRequest { text: "안녕".into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: None, emotion: EmotionTag::Neutral, seed: 7, temperature: 0.7 }
