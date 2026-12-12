@@ -14,7 +14,7 @@ pub trait ImageDescriber: Send + Sync {
 }
 
 pub fn image_dims(d: &[u8]) -> Option<(u32, u32)> {
-    if d.len() > 24 && &d[1..4] == b"PNG" {
+    if d.len() >= 24 && &d[1..4] == b"PNG" {
         return Some((u32::from_be_bytes(d[16..20].try_into().ok()?), u32::from_be_bytes(d[20..24].try_into().ok()?)));
     }
     if d.len() > 4 && d[0] == 0xFF && d[1] == 0xD8 {
