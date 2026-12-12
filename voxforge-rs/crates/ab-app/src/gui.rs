@@ -366,9 +366,13 @@ async fn start_analyze(State(app): State<App>, AxPath(name): AxPath<String>, Que
 async fn simple_split(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
     let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
     if app.job.lock().unwrap().as_ref().is_some_and(|j| j.state == "running") { return err(StatusCode::CONFLICT, "다른 작업이 진행 중입니다"); }
-    match crate::analyze::run_analyze(&p, None, MathVerbosity::Natural, |_| {}).await {
-        Ok(st) => Json(json!({"ok": true, "chunks": st.chunks})).into_response(),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    // Windows의 LlmServer(핸들)는 Sync가 아니라서 Send가 필요 없는 블로킹 스레드에서 돌린다.
+    let h = tokio::runtime::Handle::current();
+    let r = tokio::task::spawn_blocking(move || h.block_on(crate::analyze::run_analyze(&p, None, MathVerbosity::Natural, |_| {}))).await;
+    match r {
+        Ok(Ok(st)) => Json(json!({"ok": true, "chunks": st.chunks})).into_response(),
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
