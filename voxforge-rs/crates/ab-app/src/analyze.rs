@@ -48,6 +48,9 @@ pub async fn run_analyze(project: &Path, llm: &LlmServer, verbosity: MathVerbosi
                     st.quarantined_utterances += warn.len();
                     if cov < MIN_COVERAGE {
                         progress(&format!("  커버리지 {:.0}% < {:.0}% → 나레이터 폴백", cov * 100.0, MIN_COVERAGE * 100.0));
+                        for u in &r.utterances {
+                            progress(&format!("    [{}] {}", u.speaker_id, u.display_text));
+                        }
                         None
                     } else {
                         Some(r)
