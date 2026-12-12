@@ -55,6 +55,19 @@ pub fn b64(data: &[u8]) -> String {
     o
 }
 
+/// 글자 바이그램 자카드 유사도(공백·구두점 무시). 두 번의 VLM 추론이 같은 내용을 읽었는지 판단한다.
+pub fn text_similarity(a: &str, b: &str) -> f32 {
+    let grams = |s: &str| -> std::collections::HashSet<(char, char)> {
+        let v: Vec<char> = s.chars().filter(|c| c.is_alphanumeric()).collect();
+        v.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let (x, y) = (grams(a), grams(b));
+    if x.is_empty() || y.is_empty() {
+        return 0.0;
+    }
+    x.intersection(&y).count() as f32 / x.union(&y).count() as f32
+}
+
 pub fn digit_sequence(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -98,7 +111,7 @@ impl ImageDescriber for LlamaVlDescriber {
                 return Ok(None);
             }
             let c = me.ask(&b, &m, 0.7)?;
-            Ok(if digit_sequence(&a) == digit_sequence(&c) { Some(a) } else { None })
+            Ok(if digit_sequence(&a) == digit_sequence(&c) && text_similarity(&a, &c) >= 0.7 { Some(a) } else { None })
         })
         .await?
     }
@@ -114,6 +127,8 @@ mod tests {
         assert_eq!(b64(b"M"), "TQ==");
         assert_eq!(digit_sequence("1행 3열, -3 2"), ["1", "3", "3", "2"]);
         assert_ne!(digit_sequence("2×3"), digit_sequence("1×3"));
+        assert!(text_similarity("미분은 출력 변화", "미분은 출력 변화") > 0.99);
+        assert!(text_similarity("미분은 출력 변화", "행렬의 곱셈 규칙") < 0.2);
     }
     #[test]
     fn png_dims_and_size_filter() {

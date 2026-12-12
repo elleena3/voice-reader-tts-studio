@@ -65,6 +65,7 @@ pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosi
     let mut chapters = Vec::new();
     for (ci, ch) in book.chapters.into_iter().enumerate() {
         let mut paras = Vec::new();
+        let has_real_text = ch.paragraphs.iter().any(|p| image_placeholder_path(p).is_none());
         for p in ch.paragraphs {
             let Some(path) = image_placeholder_path(&p) else {
                 paras.push(p);
@@ -91,6 +92,12 @@ pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosi
                 }
             }
             notes.push(serde_json::json!({"chapter": ci, "image": path, "verdict": verdict, "text": text}));
+            // 챕터 제목을 그림으로 다시 적은 경우(제목 이미지)는 중복 낭독을 피해 제외
+            let text = text.filter(|t| {
+                let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+                let (nt, nc) = (norm(t), norm(&ch.title));
+                !(nt == nc || nc.contains(&nt) || nt.contains(&nc) && nc.chars().count() >= 4)
+            });
             match text {
                 Some(t) => {
                     rep.described += 1;
@@ -98,6 +105,11 @@ pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosi
                 }
                 None => rep.dropped += 1,
             }
+        }
+        // 본문 문단 없이 이미지 설명만 있는 챕터(표지 등)는 만들지 않는다.
+        if !paras.is_empty() && !has_real_text {
+            rep.described -= paras.len().min(rep.described);
+            continue;
         }
         chapters.push((ch.title, paras));
     }
