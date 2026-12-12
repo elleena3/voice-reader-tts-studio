@@ -30,7 +30,7 @@ pub async fn create_preset_anchors(project: &Path, engine: &dyn TtsEngine, embed
     let mut n = 0;
     for mut c in chars {
         let Some(v) = c.preset_fallback.clone() else { continue };
-        if by_voice[&v] != 1 {
+        if v.starts_with("clone:") || by_voice[&v] != 1 {
             continue;
         }
         let r = engine
@@ -51,4 +51,32 @@ pub async fn create_preset_anchors(project: &Path, engine: &dyn TtsEngine, embed
 pub async fn load_anchors(project: &Path) -> Result<HashMap<String, Vec<f32>>> {
     let db = DbHandle::open(&db_path(project))?;
     Ok(db.list_characters().await?.into_iter().filter_map(|c| c.anchor_embedding.map(|e| (c.canonical_id, e))).collect())
+}
+
+/// 사용자가 제공한 참조 음성으로 캐릭터를 **클로닝 화자**로 지정: 24kHz 모노로 `refs/`에 복사, 임베딩을 앵커로 저장,
+/// `preset_fallback = "clone:<id>"`로 라우팅 표시. 참조 대본은 참조 음성의 실제 발화 내용이어야 한다.
+pub async fn set_voice_ref(project: &Path, character: &str, wav: &Path, transcript: &str, embedder: &dyn SpeakerEmbedder) -> Result<()> {
+    use ab_audio::wav::read_wav_mono_f32;
+    let db = DbHandle::open(&db_path(project))?;
+    let mut c = db.list_characters().await?.into_iter().find(|c| c.canonical_id == character).ok_or_else(|| anyhow::anyhow!("알 수 없는 캐릭터: {character}"))?;
+    let (pcm, sr) = read_wav_mono_f32(wav)?;
+    if (pcm.len() as f32 / sr as f32) < 3.0 {
+        anyhow::bail!("참조 음성이 너무 짧습니다(3초 이상 권장, 현재 {:.1}s)", pcm.len() as f32 / sr as f32);
+    }
+    let p24 = resample_mono(&pcm, sr, 24_000)?;
+    std::fs::create_dir_all(project.join("refs"))?;
+    let out = project.join("refs").join(format!("{character}.wav"));
+    write_wav_f32(&out, &p24, 24_000)?;
+    c.anchor_embedding = Some(embedder.extract_embedding(&resample_mono(&pcm, sr, VERIFIER_SR)?).await?);
+    c.anchor_wav_path = out.to_string_lossy().into();
+    c.anchor_transcript = transcript.into();
+    c.preset_fallback = Some(format!("clone:{character}"));
+    db.upsert_character(c).await?;
+    Ok(())
+}
+
+/// 클로닝 화자 → (참조 wav, 대본) 맵(RoutingEngine용).
+pub async fn load_clone_refs(project: &Path) -> Result<HashMap<String, (String, String)>> {
+    let db = DbHandle::open(&db_path(project))?;
+    Ok(db.list_characters().await?.into_iter().filter(|c| c.preset_fallback.as_deref().is_some_and(|v| v.starts_with("clone:"))).map(|c| (c.canonical_id, (c.anchor_wav_path, c.anchor_transcript))).collect())
 }

@@ -94,3 +94,24 @@ async fn anchors_only_for_unique_voices_and_roundtrip() {
     // 엑스트라 8명은 M1..M5/F2.. 를 서로·주요 인물과 공유 → 앵커 없음(공유 보이스 제외 규칙)
     assert!(!a.keys().any(|k| k.starts_with("extra_")), "{:?}", a.keys().collect::<Vec<_>>());
 }
+
+/// MOCK 임베더: 클론 지정 시 라우팅 표시·참조 파일·앵커가 저장되고, 이후 보이스 배정/앵커 생성이 이를 건드리지 않는다.
+#[tokio::test]
+async fn voice_ref_marks_clone_and_survives_reassignment() {
+    use ab_app::anchors::*;
+    let p = prepared("ref").await;
+    let wav = p.join("my_ref.wav");
+    ab_audio::wav::write_wav_f32(&wav, &(0..24_000 * 4).map(|i| (i as f32 * 0.05).sin() * 0.3).collect::<Vec<f32>>(), 24_000).unwrap();
+    set_voice_ref(&p, "char_chulsoo", &wav, "참조 대본입니다", &ab_verifier::MockEmbedder).await.unwrap();
+    let m = assign_preset_voices(&p, &all(), "F1").await.unwrap();
+    assert_eq!(m["char_chulsoo"], "clone:char_chulsoo");
+    assert!(m["char_younghee"].starts_with('F'));
+    create_preset_anchors(&p, &ab_tts::MockSineEngine::new(24_000), &ab_verifier::MockEmbedder).await.unwrap();
+    let refs = load_clone_refs(&p).await.unwrap();
+    assert_eq!(refs["char_chulsoo"].1, "참조 대본입니다");
+    assert!(std::path::Path::new(&refs["char_chulsoo"].0).exists());
+    assert!(load_anchors(&p).await.unwrap().contains_key("char_chulsoo"));
+    // 너무 짧은 참조는 거부
+    ab_audio::wav::write_wav_f32(&wav, &vec![0.1; 24_000], 24_000).unwrap();
+    assert!(set_voice_ref(&p, "char_younghee", &wav, "x", &ab_verifier::MockEmbedder).await.is_err());
+}

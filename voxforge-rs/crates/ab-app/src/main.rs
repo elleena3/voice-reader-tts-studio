@@ -64,6 +64,18 @@ enum Cmd {
         #[arg(long, default_value_t = 0)]
         chapter: u32,
     },
+    /// 캐릭터를 사용자 제공 참조 음성으로 클로닝(Qwen3-TTS)하도록 지정
+    SetVoiceRef {
+        project_dir: PathBuf,
+        character: String,
+        wav: PathBuf,
+        /// 참조 음성에서 실제로 말한 내용
+        transcript: String,
+        #[arg(long)]
+        ort_lib: Option<PathBuf>,
+        #[arg(long, default_value = "models")]
+        models_dir: PathBuf,
+    },
     /// 캐릭터 보이스 앵커 창조 (TTS 모델 필요)
     Anchors {
         project_dir: PathBuf,
@@ -95,6 +107,11 @@ enum Cmd {
         voice: String,
         #[arg(long, default_value_t = 4)]
         threads: usize,
+        /// 클로닝 화자용 qwen-tts 바이너리와 라이브러리 경로(콜론 구분)
+        #[arg(long)]
+        qwen_bin: Option<PathBuf>,
+        #[arg(long)]
+        qwen_libs: Option<String>,
     },
     /// 모호 화자 / 경고 / 수동 수정 구간 목록
     Review { project_dir: PathBuf },
@@ -186,6 +203,20 @@ async fn main() -> Result<()> {
             let chunks = ab_parser::llm_analyzer::ingest_llm_response(&db, chapter, 0, &resp, MathVerbosity::Natural).await?;
             println!("청크 {}개 반영(커버리지 {:.0}%)", chunks.len(), cov * 100.0);
         }
+        Cmd::SetVoiceRef { project_dir, character, wav, transcript, ort_lib, models_dir } => {
+            #[cfg(feature = "onnx")]
+            {
+                ab_tts::supertonic::init_runtime(ort_lib.as_deref())?;
+                let emb = ab_verifier::wespeaker::WeSpeakerEmbedder::load(&models_dir.join("wespeaker.onnx"), 2)?;
+                ab_app::anchors::set_voice_ref(&project_dir, &character, &wav, &transcript, &emb).await?;
+                println!("{character}: 클로닝 화자로 지정(참조 {})", wav.display());
+            }
+            #[cfg(not(feature = "onnx"))]
+            {
+                let _ = (project_dir, character, wav, transcript, ort_lib, models_dir);
+                need_models("`set-voice-ref`")?;
+            }
+        }
         Cmd::Anchors { project_dir, ort_lib, models_dir, voice, threads } => {
             #[cfg(feature = "onnx")]
             {
@@ -226,7 +257,7 @@ async fn main() -> Result<()> {
                 need_models("`bench`")?;
             }
         }
-        Cmd::Build { project_dir, mock, real, ort_lib, models_dir, asr_bin, voice, threads } => {
+        Cmd::Build { project_dir, mock, real, ort_lib, models_dir, asr_bin, voice, threads, qwen_bin, qwen_libs } => {
             let (tx, rx) = tokio::sync::mpsc::channel(256);
             let printer = tokio::spawn(drain_to_stderr(rx));
             let cancel = CancellationToken::new();
@@ -248,11 +279,26 @@ async fn main() -> Result<()> {
                     let embedder: Option<Box<dyn ab_verifier::SpeakerEmbedder>> = if anchors.is_empty() { None } else { Some(Box::new(ab_verifier::wespeaker::WeSpeakerEmbedder::load(&wes, 2)?)) };
                     eprintln!("실제 엔진: Supertonic-3 + Cohere Nano ASR{}. 보이스 배정: {map:?}", if embedder.is_some() { format!(" + WeSpeaker 앵커 {}개", anchors.len()) } else { " (앵커 없음: `voxforge anchors` 미실행 → 음색 검증 생략)".into() });
                     let verifier = CascadeVerifier { tier1_nano: Box::new(asr), tier2_judge: None, speaker_embedder: embedder };
-                    run_build(&project_dir, &engine, &verifier, &anchors, tx, cancel).await?
+                    let clone_refs = ab_app::anchors::load_clone_refs(&project_dir).await?;
+                    if clone_refs.is_empty() {
+                        run_build(&project_dir, &engine, &verifier, &anchors, tx, cancel).await?
+                    } else {
+                        let qwen = ab_tts::qwen::QwenCliEngine {
+                            bin: qwen_bin.context("클로닝 화자가 있으므로 --qwen-bin 필요")?,
+                            talker: models_dir.join("qwen3tts/qwen-talker-0.6b-base-Q8_0.gguf"),
+                            codec: models_dir.join("qwen3tts/qwen-tokenizer-12hz-Q8_0.gguf"),
+                            instruct: None,
+                            id: "qwen3tts".into(),
+                            lib_dirs: qwen_libs.unwrap_or_default().split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+                        };
+                        eprintln!("혼합 모드: 프리셋 화자=Supertonic, 클로닝 화자 {:?}=Qwen3-TTS(느림, RTF≈6)", clone_refs.keys().collect::<Vec<_>>());
+                        let hybrid = ab_tts::RoutingEngine { default: Box::new(engine), cloner: Box::new(qwen), refs: clone_refs };
+                        run_build(&project_dir, &hybrid, &verifier, &anchors, tx, cancel).await?
+                    }
                 }
                 #[cfg(not(feature = "onnx"))]
                 {
-                    let _ = (ort_lib, models_dir, asr_bin, voice, threads);
+                    let _ = (ort_lib, models_dir, asr_bin, voice, threads, qwen_bin, qwen_libs);
                     bail!("이 바이너리는 `--features onnx` 없이 빌드되었습니다.");
                 }
             } else {

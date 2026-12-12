@@ -209,3 +209,52 @@ mod tests {
         SynthRequest { text: t.into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: None, emotion: EmotionTag::Neutral, seed: 1, temperature: 0.7 }
     }
 }
+
+/// 혼합 엔진: `preset_voice`가 `clone:<id>`이면 클로닝 엔진(참조 음성 사용), 그 외는 기본 프리셋 엔진으로 보낸다.
+/// 파이프라인은 화자별 `preset_fallback` 문자열만 요청에 실어 보내므로 `SynthRequest`를 바꾸지 않고 라우팅한다.
+pub struct RoutingEngine {
+    pub default: Box<dyn TtsEngine>,
+    pub cloner: Box<dyn TtsEngine>,
+    /// 캐릭터 ID → (참조 wav 경로, 참조 대본)
+    pub refs: std::collections::HashMap<String, (String, String)>,
+}
+
+#[async_trait]
+impl TtsEngine for RoutingEngine {
+    fn model_id(&self) -> &str {
+        "hybrid"
+    }
+    fn supports_cloning(&self) -> bool {
+        true
+    }
+    async fn synthesize(&self, req: &SynthRequest) -> Result<AudioBuffer> {
+        if let Some(id) = req.preset_voice.as_deref().and_then(|v| v.strip_prefix("clone:")) {
+            let (wav, txt) = self.refs.get(id).ok_or_else(|| anyhow::anyhow!("클론 참조 음성 없음: {id}"))?;
+            let mut r = req.clone();
+            r.preset_voice = None;
+            r.anchor_wav_path = Some(wav.clone());
+            r.anchor_transcript = Some(txt.clone());
+            return self.cloner.synthesize(&r).await;
+        }
+        self.default.synthesize(req).await
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    #[tokio::test]
+    async fn clone_prefix_routes_to_cloner_with_reference() {
+        let (a, b) = (MockSineEngine::new(24_000).with_id("preset"), MockSineEngine::new(24_000).with_id("cloner"));
+        let (la, lb) = (a.last_text.clone(), b.last_text.clone());
+        let mut refs = std::collections::HashMap::new();
+        refs.insert("char_x".to_string(), ("r.wav".to_string(), "대본".to_string()));
+        let e = RoutingEngine { default: Box::new(a), cloner: Box::new(b), refs };
+        let mk = |v: Option<&str>| SynthRequest { text: "문장입니다".into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: v.map(Into::into), emotion: ab_core::models::EmotionTag::Neutral, seed: 1, temperature: 0.7 };
+        e.synthesize(&mk(Some("F1"))).await.unwrap();
+        assert_eq!((la.lock().unwrap().clone(), lb.lock().unwrap().clone()), ("문장입니다".into(), String::new()));
+        e.synthesize(&mk(Some("clone:char_x"))).await.unwrap();
+        assert_eq!(lb.lock().unwrap().clone(), "문장입니다");
+        assert!(e.synthesize(&mk(Some("clone:nobody"))).await.is_err());
+    }
+}
