@@ -2,3 +2,4 @@ pub mod pipeline;
 
 pub mod llm_client;
 pub mod analyze;
+pub mod anchors;

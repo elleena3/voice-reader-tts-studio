@@ -3,15 +3,33 @@
 CPU 전용·RAM 24GB 이하 환경에서 한국어 도서를 다화자 오디오북(M4B + SRT/LRC)으로 변환하는 순수 Rust 워크스페이스.
 설계 명세: [`docs/SPEC_v1.1.md`](docs/SPEC_v1.1.md) (원본 [`v1.0`](docs/SPEC_v1.0_original.md) 보존) · 구현 중 발견한 결함과 수정은 [`docs/SPEC_v1.1_CHANGES.md`](docs/SPEC_v1.1_CHANGES.md) (**마일스톤별 실제 검증 범위 표 포함**).
 
-## 현재 상태
-실제 TTS/ASR/LLM 모델·사이드카 없이 검증 가능한 부분(코어, 프로파일러, 수식·G2P, 오디오 마스터링, 파이프라인 배선)이 구현·테스트되어 있고,
-모델이 필요한 단계(`analyze`, `anchors`, `bench`, 실제 `build`)는 어댑터 미연결 상태입니다. `build --mock`은 사인파로 배선만 확인합니다(음성이 아님).
+## 현재 상태 (초기 완성본 v0.1)
+`.txt` → 청크화 → (LLM/외부 대본) 화자·감정 → 보이스 배정·앵커 → **실제 TTS 합성 + 실제 ASR/화자 임베딩 역검증 + 재시도** → M4B/SRT/LRC 까지
+실제 모델로 끝까지 동작합니다(한국어, CPU). 실제로 확인된 범위와 한계는 [`SPEC_v1.1_CHANGES.md`](docs/SPEC_v1.1_CHANGES.md)의 표를 따르세요.
+
+| 단계 | 백엔드 | 비고 |
+|---|---|---|
+| Phase 1 대본 분석 | llama.cpp `llama-server` + Qwen3.5-4B | **4B는 화자 분석 품질 부족** → 원문 충실도 검증 실패 시 나레이터 폴백. 더 큰 모델/외부 JSON은 `import-script` |
+| TTS | Supertonic-3 ONNX (프리셋 보이스 F1–F5/M1–M5, 클로닝 없음) | RTF≈0.16~0.25 |
+| 역검증 ASR | Cohere Transcribe 2 Nano (transcribe.cpp) | 호출당 ≈0.3s |
+| 음색 검증 | WeSpeaker ResNet34 ONNX | 보이스가 고유한 화자에만 앵커 |
+| 미구현 | Qwen3-TTS(클로닝/보이스 디자인), `.epub`, Tauri UI, 2B 심판 | |
+
+## 준비물 (저장소에 포함되지 않음)
+`models/`(gitignore): `wespeaker.onnx`, `cohere-nano-q4.gguf`, `qwen35-4b-q4.gguf`(선택), `st3/`(Supertone/supertonic-3의 `onnx/*`, `voice_styles/*`).
+외부 바이너리: `libonnxruntime.so`(PyPI `onnxruntime` 휠 안), `transcribe-cli`([transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) 소스 빌드), `llama-server`(llama.cpp, 선택).
 
 ## 사용
 ```bash
-cargo test --workspace            # ffmpeg/ffprobe 필요(오디오 테스트)
-cargo run -p ab-app -- profile --work-dir .
-cargo run -p ab-app -- init book.txt ./proj
-cargo run -p ab-app -- build ./proj --mock
-cargo run -p ab-app -- export ./proj
+cargo test --workspace            # ffmpeg/ffprobe 필요. 모델 불필요(MOCK 포함)
+cargo build --release -p ab-app --features onnx
+V=target/release/voxforge
+L="--ort-lib /path/libonnxruntime.so --models-dir models"
+$V init book.txt ./proj                          # 인코딩 복구·Reflow·청크화
+$V import-script ./proj script.json              # (또는 analyze --server-bin … 로 로컬 LLM 사용)
+$V anchors ./proj $L                             # 보이스 배정 + 앵커 임베딩
+$V build ./proj --real $L --asr-bin /path/transcribe-cli
+$V review ./proj && $V export ./proj             # book.m4b / .srt / .lrc
+$V build ./proj --mock                           # 모델 없이 배선만 확인(사인파, 음성 아님)
 ```
+실제 모델 라이브 테스트(수동): `VOXFORGE_ORT_LIB=… VOXFORGE_MODELS=… VOXFORGE_ASR_BIN=… cargo test --features onnx -- --ignored`

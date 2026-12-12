@@ -87,6 +87,7 @@ pub enum ChunkStatus {
 }
 
 impl ChunkStatus {
+    pub const ALL: [ChunkStatus; 7] = [ChunkStatus::Pending, ChunkStatus::AmbiguousSpeaker, ChunkStatus::Synthesized, ChunkStatus::Passed, ChunkStatus::Warning, ChunkStatus::RetryScheduled, ChunkStatus::NeedsManualFix];
     /// DB 저장용 평문 표기(v1.1: JSON 따옴표 포함 문자열 저장 폐기).
     pub fn as_str(&self) -> &'static str {
         match self {

@@ -301,11 +301,20 @@ pub async fn assign_preset_voices(project: &Path, available: &[String], narrator
             c.preset_fallback = Some(narrator_voice.to_string());
         }
     }
-    let mapper = ab_tts::VoiceSlotMapper { male_presets: m, female_presets: f };
-    let (mut others, narr): (Vec<_>, Vec<_>) = chars.into_iter().partition(|c| c.canonical_id != NARRATOR_ID);
-    // 주요 인물이 먼저 고유 보이스를 받도록 정렬(엑스트라/모호 화자는 뒤로) — DB 반환 순서에 의존하지 않는다.
-    others.sort_by_key(|c| (c.canonical_id.starts_with("extra_") || c.canonical_id == ab_core::db::AMBIGUOUS_ID, c.canonical_id.clone()));
-    mapper.assign_presets(&mut others);
+    let (others, narr): (Vec<_>, Vec<_>) = chars.into_iter().partition(|c| c.canonical_id != NARRATOR_ID);
+    let is_minor = |c: &CharacterProfile| c.canonical_id.starts_with("extra_") || c.canonical_id == ab_core::db::AMBIGUOUS_ID;
+    let (mut named, mut minor): (Vec<_>, Vec<_>) = others.into_iter().partition(|c| !is_minor(c));
+    named.sort_by(|a, b| a.canonical_id.cmp(&b.canonical_id));
+    minor.sort_by(|a, b| a.canonical_id.cmp(&b.canonical_id));
+    ab_tts::VoiceSlotMapper { male_presets: m.clone(), female_presets: f.clone() }.assign_presets(&mut named);
+    // 엑스트라/모호 화자는 주요 인물이 쓰지 않는 보이스를 우선 사용(고유 보이스 유지). 남는 게 없으면 전체 풀을 순환.
+    let used: std::collections::HashSet<String> = named.iter().filter_map(|c| c.preset_fallback.clone()).collect();
+    let free = |pool: &Vec<String>| {
+        let v: Vec<String> = pool.iter().filter(|x| !used.contains(*x)).cloned().collect();
+        if v.is_empty() { pool.clone() } else { v }
+    };
+    ab_tts::VoiceSlotMapper { male_presets: free(&m), female_presets: free(&f) }.assign_presets(&mut minor);
+    let others: Vec<CharacterProfile> = named.into_iter().chain(minor).collect();
     let mut out = HashMap::new();
     for c in narr.into_iter().chain(others) {
         if let Some(v) = &c.preset_fallback {

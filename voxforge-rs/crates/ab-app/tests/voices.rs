@@ -80,3 +80,17 @@ async fn live_multi_voice_build_with_speaker_anchors() {
     assert_eq!(st.synthesized, 4);
     assert_eq!(st.needs_manual_fix, 0, "{st:?}");
 }
+
+/// MOCK 엔진/임베더: 앵커는 보이스가 고유한 화자에게만 생성되고 DB에서 다시 읽힌다.
+#[tokio::test]
+async fn anchors_only_for_unique_voices_and_roundtrip() {
+    use ab_app::anchors::*;
+    let p = prepared("anch").await;
+    assign_preset_voices(&p, &all(), "F1").await.unwrap();
+    let n = create_preset_anchors(&p, &ab_tts::MockSineEngine::new(24_000), &ab_verifier::MockEmbedder).await.unwrap();
+    let a = load_anchors(&p).await.unwrap();
+    assert_eq!(a.len(), n);
+    assert!(a.contains_key("narrator") && a.contains_key("char_chulsoo") && a.contains_key("char_younghee"));
+    // 엑스트라 8명은 M1..M5/F2.. 를 서로·주요 인물과 공유 → 앵커 없음(공유 보이스 제외 규칙)
+    assert!(!a.keys().any(|k| k.starts_with("extra_")), "{:?}", a.keys().collect::<Vec<_>>());
+}
