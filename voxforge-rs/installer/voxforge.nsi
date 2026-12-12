@@ -26,6 +26,15 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
+; 실행 중인 VoxForge가 파일을 잡고 있으면 덮어쓰기가 실패한다(자동 업데이트 /S 에서는 조용히 실패해
+; "업데이트했는데 그대로"가 반복된다). 설치 전에 실행 중인 화면 프로그램을 끝낸다.
+; /T(자식까지 종료)는 쓰지 않는다: 이 설치 프로그램이 화면 프로그램의 자식으로 실행됐을 수 있다.
+Function .onInit
+  nsExec::Exec 'taskkill /F /IM voxforge-gui.exe'
+  Pop $0
+  Sleep 1500
+FunctionEnd
+
 Section "Install"
   SetOutPath "$INSTDIR"
   File "${STAGE}\voxforge.exe"
