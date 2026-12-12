@@ -93,7 +93,10 @@ pub fn normalize_plain_numbers_ko(text: &str) -> String {
         Regex::new(r"(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?)(%|퍼센트|개월|시간|번째|번|개|명|마리|조각|컵|스푼|잔|병|권|송이|그루|살|가지|대|켤레|채|곳|통|시|분|초|행|열|배|년|월|일|원|점|도|층|호|장|쪽|페이지)?").unwrap()
     });
     const NATIVE: &[&str] = &["시간", "번째", "번", "개", "명", "마리", "조각", "컵", "스푼", "잔", "병", "권", "송이", "그루", "살", "가지", "대", "켤레", "채", "곳", "통", "시"];
-    RE.replace_all(text, |c: &regex::Captures| {
+    // 행렬 크기 `2×3` → "이 바이 삼"
+    static RE_BY: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d)\s*[×x]\s*(\d)").unwrap());
+    let text = RE_BY.replace_all(text, "$1 바이 $2");
+    RE.replace_all(&text, |c: &regex::Captures| {
         let int: u64 = c[1].replace(',', "").parse().unwrap_or(0);
         let unit = c.get(4).map(|m| m.as_str());
         if let Some(frac) = c.get(2) {
@@ -108,7 +111,7 @@ pub fn normalize_plain_numbers_ko(text: &str) -> String {
                 None => format!("{} {u}", korean_sino_number(int)),
             },
             Some(u) => format!("{} {u}", korean_sino_number(int)),
-            None => korean_sino_number(int),
+            None => format!("{}{}", korean_sino_number(int), &c[3]),
         }
     })
     .to_string()
@@ -125,6 +128,7 @@ mod plain_number_tests {
         assert_eq!(f("12시 10분"), "열두 시 십 분");
         assert_eq!(f("똥의 묽기는 8이라고"), "똥의 묽기는 팔이라고");
         assert_eq!(f("1,000원 20명 3.5%"), "천 원 스무 명 삼 점 오 퍼센트");
+        assert_eq!(f("2×3 행렬과 3x2"), "이 바이 삼 행렬과 삼 바이 이");
         assert_eq!(f("3개월 2시간 100개"), "삼 개월 두 시간 백 개");
     }
 }

@@ -69,7 +69,18 @@ pub async fn init_from_chapters(project: &Path, chapters: Vec<(String, Vec<Strin
         titles.push(title);
         let mut seq = 0u32;
         for p in paras {
-            let parts = split_sentences(&p, MAX_CHUNK_CHARS);
+            // 따옴표·괄호만 남은 조각은 합성할 소리가 없으므로 앞 조각에 붙인다.
+            let mut parts: Vec<String> = Vec::new();
+            for part in split_sentences(&p, MAX_CHUNK_CHARS) {
+                if !part.chars().any(|c| c.is_alphanumeric()) && !parts.is_empty() {
+                    parts.last_mut().unwrap().push_str(&part);
+                } else {
+                    parts.push(part);
+                }
+            }
+            if parts.iter().all(|x| !x.chars().any(|c| c.is_alphanumeric())) {
+                continue;
+            }
             let n = parts.len();
             for (i, sentence) in parts.into_iter().enumerate() {
                 let t = build_triple_text(&sentence, verbosity);
