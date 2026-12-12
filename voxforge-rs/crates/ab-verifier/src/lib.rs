@@ -1,1 +1,135 @@
+pub mod dsp;
+pub mod g2p_cer;
 
+use ab_core::models::{EmotionTag, WordTimestamp};
+use anyhow::Result;
+use async_trait::async_trait;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+pub struct AsrOutput {
+    pub text: String,
+    pub timestamps: Vec<WordTimestamp>,
+}
+
+#[async_trait]
+pub trait AsrEngine: Send + Sync {
+    /// 계약:
+    /// 1. 입력 pcm_16k는 반드시 16kHz float32 모노여야 한다.
+    /// 2. Cohere Transcribe 2 (FastConformer + GQA) ONNX/CrispASR 구현체는
+    ///    반드시 verbatim 모드 토큰과 명시적 lang 코드("ko", "en", "ja")를 6토큰 프롬프트에 주입한다.
+    /// 3. with_timestamps == false일 때는 타임스탬프 헤드를 생략해 속도/메모리를 절약한다.
+    async fn transcribe_verbatim(&self, pcm_16k: &[f32], lang: &str, with_timestamps: bool) -> Result<AsrOutput>;
+}
+
+#[async_trait]
+pub trait SpeakerEmbedder: Send + Sync {
+    /// WeSpeaker ResNet34 / CAM++ ONNX (80-bin Fbank @ 16kHz → 256-dim L2-normalized embedding)
+    async fn extract_embedding(&self, pcm_16k: &[f32]) -> Result<Vec<f32>>;
+}
+
+#[derive(Debug, Clone)]
+pub enum VerificationVerdict {
+    Pass { cer: f32, speaker_sim: Option<f32>, timestamps: Vec<WordTimestamp> },
+    Warning { cer: f32, speaker_sim: Option<f32>, reason: String },
+    Fail { cer: Option<f32>, speaker_sim: Option<f32>, reason: String },
+}
+
+pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() { return 0.0; }
+    let (mut dot, mut na, mut nb) = (0.0f32, 0.0f32, 0.0f32);
+    for (&x, &y) in a.iter().zip(b.iter()) { dot += x * y; na += x * x; nb += y * y; }
+    let d = na.sqrt() * nb.sqrt();
+    if d <= 1e-8 { 0.0 } else { dot / d }
+}
+
+pub struct CascadeVerifier {
+    pub tier1_nano: Box<dyn AsrEngine>,
+    pub tier2_judge: Option<Box<dyn AsrEngine>>,
+    pub speaker_embedder: Option<Box<dyn SpeakerEmbedder>>,
+}
+
+impl CascadeVerifier {
+    pub async fn verify_chunk_16k(
+        &self,
+        pcm_16k: &[f32],
+        ref_text: &str,
+        lang: &str,
+        speaker_id: &str,
+        emotion: EmotionTag,
+        anchor_embeddings: &HashMap<String, Vec<f32>>,
+    ) -> Result<VerificationVerdict> {
+        let syllables = ref_text.chars().filter(|c| c.is_alphanumeric()).count();
+
+        // 0축: Zero-cost DSP
+        let dsp_res = dsp::analyze_dsp(pcm_16k, syllables);
+        if let Some(reason) = dsp_res.reject_reason {
+            return Ok(VerificationVerdict::Fail { cer: None, speaker_sim: None, reason: format!("DSP: {}", reason) });
+        }
+
+        // 2축: 음색 일관성 (3음절 미만 초단문 면제)
+        let mut speaker_sim_opt = None;
+        if syllables >= 3 {
+            if let (Some(emb_engine), Some(target_emb)) = (&self.speaker_embedder, anchor_embeddings.get(speaker_id)) {
+                let cur_emb = emb_engine.extract_embedding(pcm_16k).await?;
+                let target_sim = cosine_similarity(&cur_emb, target_emb);
+                speaker_sim_opt = Some(target_sim);
+
+                let abs_thresh = if matches!(emotion, EmotionTag::Neutral) { 0.62 } else { 0.52 };
+                let best_other = anchor_embeddings
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != speaker_id)
+                    .map(|(_, v)| cosine_similarity(&cur_emb, v))
+                    .fold(-1.0f32, f32::max);
+
+                if target_sim < abs_thresh && (target_sim - best_other) < 0.05 {
+                    return Ok(VerificationVerdict::Fail {
+                        cer: None,
+                        speaker_sim: Some(target_sim),
+                        reason: format!("음색 이탈(Voice Drift): 본인 {:.2} vs 타 화자 {:.2}", target_sim, best_other),
+                    });
+                }
+            }
+        }
+
+        // 1축-A: Cohere Transcribe 2 Nano 전수 검사
+        let nano_out = self.tier1_nano.transcribe_verbatim(pcm_16k, lang, false).await?;
+        let nano_cer = g2p_cer::compute_g2p_jamo_cer(ref_text, &nano_out.text);
+        if nano_cer.full_jamo_cer <= 0.05 && nano_cer.tail_jamo_cer <= 0.25 {
+            return Ok(VerificationVerdict::Pass {
+                cer: nano_cer.full_jamo_cer,
+                speaker_sim: speaker_sim_opt,
+                timestamps: nano_out.timestamps,
+            });
+        }
+
+        // 1축-B: 의심 구간만 Cohere Transcribe 2 (2B) 정밀 심판
+        let (final_out, final_cer) = if let Some(judge) = &self.tier2_judge {
+            let out = judge.transcribe_verbatim(pcm_16k, lang, true).await?;
+            let cer = g2p_cer::compute_g2p_jamo_cer(ref_text, &out.text);
+            (out, cer)
+        } else {
+            (nano_out, nano_cer)
+        };
+
+        if final_cer.full_jamo_cer <= 0.05 && final_cer.tail_jamo_cer <= 0.25 {
+            Ok(VerificationVerdict::Pass {
+                cer: final_cer.full_jamo_cer,
+                speaker_sim: speaker_sim_opt,
+                timestamps: final_out.timestamps,
+            })
+        } else if final_cer.full_jamo_cer <= 0.15 && final_cer.tail_jamo_cer <= 0.35 {
+            Ok(VerificationVerdict::Warning {
+                cer: final_cer.full_jamo_cer,
+                speaker_sim: speaker_sim_opt,
+                reason: format!("고유명사/경미 오차 의심 (CER {:.1}%)", final_cer.full_jamo_cer * 100.0),
+            })
+        } else {
+            Ok(VerificationVerdict::Fail {
+                cer: Some(final_cer.full_jamo_cer),
+                speaker_sim: speaker_sim_opt,
+                reason: format!("내용 불일치 (전체 {:.1}%, 말꼬리 {:.1}%)", final_cer.full_jamo_cer * 100.0, final_cer.tail_jamo_cer * 100.0),
+            })
+        }
+    }
+}
