@@ -118,6 +118,7 @@ async fn synth_and_verify(
     engine: &dyn TtsEngine,
     verifier: &CascadeVerifier,
     anchors: &HashMap<String, Vec<f32>>,
+    voices: &HashMap<String, String>,
     retries: &mut usize,
 ) -> Result<(Vec<f32>, VerificationVerdict, u8)> {
     let mut last: (Vec<f32>, VerificationVerdict) = (vec![], VerificationVerdict::Fail { cer: None, speaker_sim: None, reason: "시도 없음".into() });
@@ -128,7 +129,7 @@ async fn synth_and_verify(
         let mut verdicts = Vec::new();
         for (pi, part) in parts.iter().enumerate() {
             let req = SynthRequest {
-                text: part.clone(), lang: row.lang.clone(), anchor_wav_path: None, anchor_transcript: None, preset_voice: None,
+                text: part.clone(), lang: row.lang.clone(), anchor_wav_path: None, anchor_transcript: None, preset_voice: voices.get(&row.speaker_id).cloned(),
                 emotion: emo, seed: 1000 + attempt as u64 * 17 + pi as u64, temperature: temp,
             };
             let audio = engine.synthesize(&req).await?;
@@ -172,6 +173,7 @@ pub async fn run_build(
     let rows = db.list_chunks(vec![ChunkStatus::Pending, ChunkStatus::RetryScheduled, ChunkStatus::Synthesized]).await?;
     let total_all = db.count_chunks().await?;
     let already = total_all - rows.len();
+    let voices: HashMap<String, String> = db.list_characters().await?.into_iter().filter_map(|c| c.preset_fallback.map(|v| (c.canonical_id, v))).collect();
     let mut st = BuildStats::default();
     emit(&tx, PipelineEvent::StageSwitched { stage: "tts+verify".into(), model_id: engine.model_id().into() }).await;
 
@@ -180,7 +182,7 @@ pub async fn run_build(
             st.cancelled = true;
             break;
         }
-        let (mut pcm, verdict, attempts) = synth_and_verify(row, engine, verifier, anchors, &mut st.retries).await?;
+        let (mut pcm, verdict, attempts) = synth_and_verify(row, engine, verifier, anchors, &voices, &mut st.retries).await?;
         apply_emotion_gain(&mut pcm, ab_parser::llm_analyzer::parse_emotion(&row.emotion));
         let wav_path = project.join("audio").join(format!("{}.wav", row.chunk_id));
         write_wav_f32(&wav_path, &pcm, INTERNAL_SR)?;
@@ -283,4 +285,33 @@ pub async fn run_export(project: &Path, tx: Sender<PipelineEvent>, cancel: Cance
     std::fs::write(&lrc, to_lrc(&cues))?;
     emit(&tx, PipelineEvent::Finished { output_path: m4b.to_string_lossy().into() }).await;
     Ok(ExportResult { m4b, srt, lrc, chapters_encoded: encoded, chapters_reused: reused })
+}
+
+/// 프리셋 엔진용 보이스 배정: 나레이터는 `narrator_voice` 고정, 나머지 캐릭터는 성별 풀(나레이터 보이스 제외)에서
+/// 결정론적으로 순환 배정한 뒤 DB에 저장한다. 이미 배정된 캐릭터는 유지.
+pub async fn assign_preset_voices(project: &Path, available: &[String], narrator_voice: &str) -> Result<HashMap<String, String>> {
+    let db = DbHandle::open(&db_path(project))?;
+    let mut chars = db.list_characters().await?;
+    let (mut f, mut m): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for v in available.iter().filter(|v| v.as_str() != narrator_voice) {
+        if v.starts_with('F') { f.push(v.clone()) } else { m.push(v.clone()) }
+    }
+    for c in chars.iter_mut() {
+        if c.canonical_id == NARRATOR_ID {
+            c.preset_fallback = Some(narrator_voice.to_string());
+        }
+    }
+    let mapper = ab_tts::VoiceSlotMapper { male_presets: m, female_presets: f };
+    let (mut others, narr): (Vec<_>, Vec<_>) = chars.into_iter().partition(|c| c.canonical_id != NARRATOR_ID);
+    // 주요 인물이 먼저 고유 보이스를 받도록 정렬(엑스트라/모호 화자는 뒤로) — DB 반환 순서에 의존하지 않는다.
+    others.sort_by_key(|c| (c.canonical_id.starts_with("extra_") || c.canonical_id == ab_core::db::AMBIGUOUS_ID, c.canonical_id.clone()));
+    mapper.assign_presets(&mut others);
+    let mut out = HashMap::new();
+    for c in narr.into_iter().chain(others) {
+        if let Some(v) = &c.preset_fallback {
+            out.insert(c.canonical_id.clone(), v.clone());
+        }
+        db.upsert_character(c).await?;
+    }
+    Ok(out)
 }

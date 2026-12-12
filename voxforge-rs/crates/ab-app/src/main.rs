@@ -148,7 +148,8 @@ async fn main() -> Result<()> {
                     let engine = SupertonicEngine::load(&models_dir.join("st3"), threads, 5)?.with_default_voice(&voice)?;
                     let asr = ab_verifier::transcribe_cli::TranscribeCliAsr { bin: asr_bin.context("--asr-bin 필요")?, model: models_dir.join("cohere-nano-q4.gguf"), threads };
                     let verifier = CascadeVerifier { tier1_nano: Box::new(asr), tier2_judge: None, speaker_embedder: None };
-                    eprintln!("실제 엔진: Supertonic-3({voice}) + Cohere Nano ASR. (다화자 보이스 매핑은 미구현: 모든 화자가 같은 보이스)");
+                    let map = assign_preset_voices(&project_dir, &engine.voices(), &voice).await?;
+                    eprintln!("실제 엔진: Supertonic-3 + Cohere Nano ASR. 보이스 배정: {map:?}");
                     run_build(&project_dir, &engine, &verifier, &HashMap::new(), tx, cancel).await?
                 }
                 #[cfg(not(feature = "onnx"))]
