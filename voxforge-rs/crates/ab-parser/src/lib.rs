@@ -1,5 +1,6 @@
 pub mod llm_analyzer;
 
+pub mod epub;
 use ab_core::models::{BookMode, EmotionTag, MathVerbosity, ScriptChunk, TripleText};
 use ab_math::{fix_korean_postposition, latex_to_korean};
 use once_cell::sync::Lazy;

@@ -17,6 +17,8 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

@@ -31,7 +31,7 @@ enum Cmd {
         #[arg(long)]
         long_book: bool,
     },
-    /// 텍스트 수집: 인코딩 복구·Reflow·수식 변환·청크화 (.epub은 아직 미지원)
+    /// 텍스트 수집(.txt / .epub): 인코딩 복구·Reflow·수식 변환·청크화
     Init { book: PathBuf, project_dir: PathBuf },
     /// Phase 1 대본·화자 분석 (llama-server 사이드카 필요)
     Analyze {
@@ -140,12 +140,14 @@ async fn main() -> Result<()> {
         }
         Cmd::Init { book, project_dir } => {
             let ext = book.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            if ext == "epub" {
-                bail!(".epub 수집은 아직 구현되지 않았습니다(이미지 분류기 `classify_epub_image`만 준비됨). .txt를 사용하세요.");
-            }
             let bytes = std::fs::read(&book).with_context(|| format!("{} 읽기 실패", book.display()))?;
-            let n = init_from_txt(&project_dir, &bytes, MathVerbosity::Natural).await?;
-            println!("청크 {n}개 생성 → {}", project_dir.display());
+            if ext == "epub" {
+                let (n, skipped) = init_from_epub(&project_dir, &bytes, MathVerbosity::Natural).await?;
+                println!("청크 {n}개 생성 → {} (수식 OCR 미구현으로 제외된 이미지 {skipped}개)", project_dir.display());
+            } else {
+                let n = init_from_txt(&project_dir, &bytes, MathVerbosity::Natural).await?;
+                println!("청크 {n}개 생성 → {}", project_dir.display());
+            }
         }
         Cmd::Analyze { project_dir, server_bin, gguf, port, n_ctx, threads, attach } => {
             let llm = if attach {

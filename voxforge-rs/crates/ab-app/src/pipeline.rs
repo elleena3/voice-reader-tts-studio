@@ -27,58 +27,82 @@ async fn emit(tx: &Sender<PipelineEvent>, ev: PipelineEvent) {
     let _ = tx.send(ev).await;
 }
 
-/// `.txt` 수집: 인코딩 복구 → Reflow → 챕터 분할 → 문장 단위 청크(단일 낭독자) → DB 저장. 반환: 청크 수.
+/// `.txt` 수집: 인코딩 복구 → Reflow → 챕터 분할(제목 정규식) → `init_from_chapters`.
 pub async fn init_from_txt(project: &Path, bytes: &[u8], verbosity: MathVerbosity) -> Result<usize> {
-    std::fs::create_dir_all(project.join("audio"))?;
-    let db = DbHandle::open(&db_path(project))?;
     let text = decode_text_auto(bytes);
     let paras = reflow_korean_txt(&text);
     let chapter_re = regex::Regex::new(r"^(제\s*\d+\s*[장화부]|chapter\s+\d+|\d+\s*장)").unwrap();
-    let (mut chapter, mut seq, mut total) = (0u32, 0u32, 0usize);
-    let mut titles: Vec<String> = vec!["본문".into()];
+    let mut chapters: Vec<(String, Vec<String>)> = vec![("본문".into(), vec![])];
     for p in paras {
         if chapter_re.is_match(&p.to_lowercase()) && p.chars().count() < 40 {
-            if seq > 0 {
-                chapter += 1;
-                seq = 0;
-                titles.push(p.clone());
+            if chapters.last().is_some_and(|c| !c.1.is_empty()) {
+                chapters.push((p, vec![]));
             } else {
-                titles[chapter as usize] = p.clone();
+                chapters.last_mut().unwrap().0 = p;
             }
             continue;
         }
-        let mut parts = Vec::new();
-        for s in split_sentences(&p, MAX_CHUNK_CHARS) {
-            parts.push(s);
+        chapters.last_mut().unwrap().1.push(p);
+    }
+    init_from_chapters(project, chapters, verbosity).await
+}
+
+/// `.epub` 수집: 스파인 순서의 챕터를 그대로 사용. 반환: (청크 수, 제외된 이미지 수).
+pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosity) -> Result<(usize, usize)> {
+    let book = ab_parser::epub::parse_epub(bytes)?;
+    let skipped = book.skipped_images;
+    let chapters = book.chapters.into_iter().map(|c| (c.title, c.paragraphs)).collect();
+    Ok((init_from_chapters(project, chapters, verbosity).await?, skipped))
+}
+
+/// (제목, 문단들) 목록 → 문장 단위 청크(단일 낭독자) → DB. 반환: 청크 수.
+pub async fn init_from_chapters(project: &Path, chapters: Vec<(String, Vec<String>)>, verbosity: MathVerbosity) -> Result<usize> {
+    std::fs::create_dir_all(project.join("audio"))?;
+    let db = DbHandle::open(&db_path(project))?;
+    let mut total = 0usize;
+    let mut titles: Vec<String> = Vec::new();
+    let mut chapter = 0u32;
+    for (title, paras) in chapters {
+        if paras.is_empty() {
+            continue;
         }
-        let n = parts.len();
-        for (i, sentence) in parts.into_iter().enumerate() {
-            let t = build_triple_text(&sentence, verbosity);
-            let emotion = EmotionTag::Neutral;
-            let c = ScriptChunk {
-                chunk_id: format!("ch{:03}_{:05}", chapter, seq),
-                chapter_idx: chapter,
-                seq_idx: seq,
-                lang: "ko".into(),
-                speaker_id: NARRATOR_ID.into(),
-                speaker_confidence: 1.0,
-                emotion,
-                is_monologue: false,
-                continuation: i > 0,
-                pause_after_ms: if i + 1 == n { 700 } else { 250 },
-                content_hash: compute_chunk_hash(NARRATOR_ID, emotion, &t.tts_input_text),
-                text: t,
-                status: ChunkStatus::Pending,
-                retry_count: 0,
-                last_cer: None,
-                last_speaker_sim: None,
-                wav_path: None,
-                word_timestamps_json: None,
-            };
-            db.upsert_chunk(c).await?;
-            seq += 1;
-            total += 1;
+        titles.push(title);
+        let mut seq = 0u32;
+        for p in paras {
+            let parts = split_sentences(&p, MAX_CHUNK_CHARS);
+            let n = parts.len();
+            for (i, sentence) in parts.into_iter().enumerate() {
+                let t = build_triple_text(&sentence, verbosity);
+                let emotion = EmotionTag::Neutral;
+                let c = ScriptChunk {
+                    chunk_id: format!("ch{:03}_{:05}", chapter, seq),
+                    chapter_idx: chapter,
+                    seq_idx: seq,
+                    lang: "ko".into(),
+                    speaker_id: NARRATOR_ID.into(),
+                    speaker_confidence: 1.0,
+                    emotion,
+                    is_monologue: false,
+                    continuation: i > 0,
+                    pause_after_ms: if i + 1 == n { 700 } else { 250 },
+                    content_hash: compute_chunk_hash(NARRATOR_ID, emotion, &t.tts_input_text),
+                    text: t,
+                    status: ChunkStatus::Pending,
+                    retry_count: 0,
+                    last_cer: None,
+                    last_speaker_sim: None,
+                    wav_path: None,
+                    word_timestamps_json: None,
+                };
+                db.upsert_chunk(c).await?;
+                seq += 1;
+                total += 1;
+            }
         }
+        chapter += 1;
+    }
+    if titles.is_empty() {
+        anyhow::bail!("본문이 비어 있습니다");
     }
     std::fs::write(project.join("chapters.json"), serde_json::to_string_pretty(&titles)?)?;
     Ok(total)
