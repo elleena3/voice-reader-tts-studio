@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ab-app"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-audio",
  "ab-bench",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ab-audio"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-core",
  "anyhow",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "ab-bench"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-audio",
  "ab-core",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "ab-core"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "ab-math"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-core",
  "once_cell",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "ab-parser"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-core",
  "ab-math",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "ab-profiler"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-core",
  "anyhow",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "ab-tts"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-core",
  "anyhow",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "ab-verifier"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab-audio",
  "ab-core",

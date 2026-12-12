@@ -1211,6 +1211,16 @@ pub async fn run() -> Result<()> {
             if idle && !busy { std::process::exit(0); }
         }
     });
+    // 필수 구성(음성 모델·ffmpeg·AI 실행 엔진)은 사용자가 버튼을 누르지 않아도 처음 실행할 때 자동으로 받는다.
+    // 큰 선택 모델(AI 모델 등)은 자동으로 받지 않는다. 끄려면 VOXFORGE_NO_AUTODL.
+    if std::env::var_os("VOXFORGE_NO_AUTODL").is_none() {
+        let a = app.clone();
+        tokio::spawn(async move {
+            let _ = queue_downloads(&a, vec!["supertonic3".into()]);
+            if !find_ffmpeg() { let _ = download_ffmpeg(State(a.clone())).await; }
+            if engine_state("llama_server") == "downloadable" { let _ = engine_download(State(a.clone()), AxPath("llama_server".into())).await; }
+        });
+    }
     axum::serve(listener, router(app)).await?;
     Ok(())
 }

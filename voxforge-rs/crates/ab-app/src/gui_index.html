@@ -69,6 +69,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 <!-- 준비 -->
 <section id="setup" class="card hide">
   <h2>🧰 처음 한 번만 준비하면 돼요</h2>
+  <div class="mute">필요한 것은 <b>자동으로 받고 있어요.</b> 끝날 때까지 기다리거나, 아래에서 진행 상황을 볼 수 있어요.</div>
   <ol style="padding-left:20px;margin:8px 0">
     <li id="stModel"></li><li id="stFfmpeg"></li><li id="stAsr"></li>
   </ol>
@@ -247,7 +248,7 @@ async function loadEnv(){
   $('setup').classList.toggle('hide',env.tts_ready&&env.ffmpeg);
   const dlTxt=(d,btn)=>d&&(d.state==='running'||d.state==='queued')?` <span class="mute">받는 중 ${d.total?Math.round(100*d.done/d.total):0}%</span> <button class="small danger" onclick="${btn}">멈춤</button>`:d&&d.state==='error'?` <span class="bad">${esc(d.message)}</span>`:'';
   const dM=env.downloads.supertonic3,dF=env.downloads['engine:ffmpeg'];const busyM=dM&&(dM.state==='running'||dM.state==='queued'),busyF=dF&&dF.state==='running';
-  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':`<span class="bad">✘</span> 음성 모델이 없어요 (약 ${env.models_total_mb}MB, 인터넷 필요) ${busyM?'':'<button class="small" onclick="dlModels()">내려받기</button>'}${dlTxt(dM,"cancelDl(\'supertonic3\')")}`;
+  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':`<span class="bad">✘</span> 음성 모델이 없어요 (약 ${env.models_total_mb}MB, 인터넷 필요) ${busyM?'':'<button class="small" onclick="dlModels()">다시 받기</button>'}${dlTxt(dM,"cancelDl(\'supertonic3\')")}`;
   $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 준비됨 (MP3·속도 변경에 필요)':`<span class="bad">✘</span> <b>ffmpeg</b>가 필요해요 (약 180MB) ${busyF?'':'<button class="small" onclick="dlFfmpeg()">내려받기</button>'}${dlTxt(dF,"cancelDl(\'engine:ffmpeg\')")}`;
   dlActive=!!(busyM||busyF);
   $('stAsr').innerHTML=env.asr?'<span class="ok">✔</span> AI 받아쓰기 검사기 있음 (읽은 소리를 글과 자동 비교)':'<span class="warn">△</span> AI 받아쓰기 검사기가 아직 없어요 → 소리 신호만 검사하고, 글과 같은지는 비교하지 못해요';
