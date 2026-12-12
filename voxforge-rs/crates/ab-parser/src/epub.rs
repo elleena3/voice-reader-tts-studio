@@ -1,6 +1,6 @@
 //! EPUB 수집: ZIP → `META-INF/container.xml` → OPF(manifest/spine) → 스파인 순서의 XHTML → 문단 목록.
 //! 챕터 제목은 첫 `h1`~`h3`(없으면 `<title>`, 그것도 없으면 파일 순번). 이미지는 `alt`에 수식(LaTeX)이 있으면 `$…$`로 넣고,
-//! 그 외 이미지는 제외한다(수식 OCR은 미구현이므로 `skipped_images`로 보고).
+//! 그 외 이미지는 자리표시자 문단으로 남기고(`IMG_MARK`), 호출자가 VLM 설명으로 치환하거나 제거한다(`skipped_images`는 자리표시자 수).
 
 use anyhow::{anyhow, bail, Context, Result};
 use quick_xml::events::Event;
@@ -65,7 +65,15 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// XHTML 한 장 → (제목, 문단들, 건너뛴 이미지 수)
-pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)> {
+/// 이미지 자리표시자(문단 하나). 형식: `\u{1}IMG:<EPUB 내부 경로>\u{1}`. 호출자가 VLM 설명으로 치환하거나 제거한다.
+pub const IMG_MARK: char = '\u{1}';
+
+pub fn image_placeholder_path(p: &str) -> Option<&str> {
+    p.strip_prefix(IMG_MARK)?.strip_prefix("IMG:")?.strip_suffix(IMG_MARK)
+}
+
+/// `dir`: XHTML 파일이 있는 디렉터리(이미지 상대경로 해석용).
+pub fn parse_xhtml(xhtml: &[u8], dir: &str) -> Result<(Option<String>, Vec<String>, usize)> {
     let mut r = Reader::from_reader(xhtml);
     r.config_mut().trim_text(false);
     r.config_mut().check_end_names = false;
@@ -107,8 +115,10 @@ pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)>
                     let t = alt.trim();
                     if t.contains('\\') || t.contains('^') || t.contains('=') || t.contains('∑') {
                         cur.push_str(&format!(" ${t}$ "));
-                    } else {
+                    } else if let Some(src) = attr(&e, "src") {
                         skipped += 1;
+                        flush(&mut cur, &mut paras);
+                        paras.push(format!("{IMG_MARK}IMG:{}{IMG_MARK}", join_path(dir, &percent_decode(&src))));
                     }
                 }
                 if block(&name) {
@@ -154,6 +164,12 @@ pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)>
     }
     flush(&mut cur, &mut paras);
     Ok((heading.or(heading_attr).or(title_tag), paras, skipped))
+}
+
+/// EPUB 내부 파일 바이트(이미지 추출용).
+pub fn read_epub_file(bytes: &[u8], path: &str) -> Result<Vec<u8>> {
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| anyhow!("EPUB(ZIP) 열기 실패: {e}"))?;
+    read_entry(&mut z, path)
 }
 
 pub fn parse_epub(bytes: &[u8]) -> Result<EpubBook> {
@@ -246,7 +262,8 @@ pub fn parse_epub(bytes: &[u8]) -> Result<EpubBook> {
         }
         let path = join_path(&base, &percent_decode(href));
         let data = read_entry(&mut z, &path)?;
-        let (title, paras, skipped) = parse_xhtml(&data)?;
+        let dir = path.rsplit_once('/').map(|x| x.0).unwrap_or("");
+        let (title, paras, skipped) = parse_xhtml(&data, dir)?;
         book.skipped_images += skipped;
         if paras.is_empty() {
             continue;
@@ -296,6 +313,7 @@ mod tests {
         assert_eq!(b.chapters[0].paragraphs[0], "그날 저녁, 짙은 안개가 내려앉았다.");
         assert!(b.chapters[0].paragraphs[1].contains("$x^2$"), "{:?}", b.chapters[0].paragraphs);
         assert_eq!(b.skipped_images, 1);
+        assert!(b.chapters[0].paragraphs.iter().any(|p| image_placeholder_path(p) == Some("OEBPS/text/logo.png")), "{:?}", b.chapters[0].paragraphs);
         assert_eq!(b.chapters[1].title, "둘째");
         assert_eq!(b.chapters[1].paragraphs, vec!["두 번째 장의 본문&끝."]);
     }

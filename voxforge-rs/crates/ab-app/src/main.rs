@@ -32,7 +32,13 @@ enum Cmd {
         long_book: bool,
     },
     /// 텍스트 수집(.txt / .epub): 인코딩 복구·Reflow·수식 변환·청크화
-    Init { book: PathBuf, project_dir: PathBuf },
+    Init {
+        book: PathBuf,
+        project_dir: PathBuf,
+        /// EPUB 그림(수식·행렬) 설명용 VLM(llama-server + mmproj) 포트. 생략하면 이미지는 제외
+        #[arg(long)]
+        vlm_port: Option<u16>,
+    },
     /// Phase 1 대본·화자 분석 (llama-server 사이드카 필요)
     Analyze {
         project_dir: PathBuf,
@@ -138,12 +144,13 @@ async fn main() -> Result<()> {
             let rec = ab_profiler::recommend_stack(&manifest, &profile, multi_speaker, long_book);
             println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "profile": profile, "recommendation": rec }))?);
         }
-        Cmd::Init { book, project_dir } => {
+        Cmd::Init { book, project_dir, vlm_port } => {
             let ext = book.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             let bytes = std::fs::read(&book).with_context(|| format!("{} 읽기 실패", book.display()))?;
             if ext == "epub" {
-                let (n, skipped) = init_from_epub(&project_dir, &bytes, MathVerbosity::Natural).await?;
-                println!("청크 {n}개 생성 → {} (수식 OCR 미구현으로 제외된 이미지 {skipped}개)", project_dir.display());
+                let vl = vlm_port.map(|port| ab_app::images::LlamaVlDescriber { port });
+                let r = init_from_epub(&project_dir, &bytes, MathVerbosity::Natural, vl.as_ref().map(|v| v as &dyn ab_app::images::ImageDescriber)).await?;
+                println!("청크 {}개 생성 → {} (이미지: 낭독 포함 {}, 제외 {} — 상세는 image_notes.json)", r.chunks, project_dir.display(), r.described, r.dropped);
             } else {
                 let n = init_from_txt(&project_dir, &bytes, MathVerbosity::Natural).await?;
                 println!("청크 {n}개 생성 → {}", project_dir.display());

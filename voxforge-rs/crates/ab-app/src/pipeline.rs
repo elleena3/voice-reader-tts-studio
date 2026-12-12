@@ -47,12 +47,63 @@ pub async fn init_from_txt(project: &Path, bytes: &[u8], verbosity: MathVerbosit
     init_from_chapters(project, chapters, verbosity).await
 }
 
-/// `.epub` 수집: 스파인 순서의 챕터를 그대로 사용. 반환: (청크 수, 제외된 이미지 수).
-pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosity) -> Result<(usize, usize)> {
+#[derive(Debug, Default)]
+pub struct EpubInitReport {
+    pub chunks: usize,
+    /// VLM 설명이 채택되어 낭독에 포함된 이미지 수
+    pub described: usize,
+    /// 제외된 이미지 수(VLM 없음/아이콘/내용 없음/신뢰 불가)
+    pub dropped: usize,
+}
+
+/// `.epub` 수집: 스파인 순서의 챕터를 그대로 사용. 이미지는 `describer`가 있으면 읽을 문장으로 치환(채택/기각은 `image_notes.json`에 기록), 없으면 제외.
+pub async fn init_from_epub(project: &Path, bytes: &[u8], verbosity: MathVerbosity, describer: Option<&dyn crate::images::ImageDescriber>) -> Result<EpubInitReport> {
+    use ab_parser::epub::image_placeholder_path;
     let book = ab_parser::epub::parse_epub(bytes)?;
-    let skipped = book.skipped_images;
-    let chapters = book.chapters.into_iter().map(|c| (c.title, c.paragraphs)).collect();
-    Ok((init_from_chapters(project, chapters, verbosity).await?, skipped))
+    let mut rep = EpubInitReport::default();
+    let mut notes = Vec::new();
+    let mut chapters = Vec::new();
+    for (ci, ch) in book.chapters.into_iter().enumerate() {
+        let mut paras = Vec::new();
+        for p in ch.paragraphs {
+            let Some(path) = image_placeholder_path(&p) else {
+                paras.push(p);
+                continue;
+            };
+            let mut verdict = "dropped:no_describer";
+            let mut text = None;
+            if let Some(d) = describer {
+                let img = ab_parser::epub::read_epub_file(bytes, path)?;
+                if !crate::images::worth_describing(&img) {
+                    verdict = "dropped:too_small";
+                } else {
+                    match d.describe(&img, crate::images::mime_of(path)).await {
+                        Ok(Some(t)) => {
+                            verdict = "accepted";
+                            text = Some(t);
+                        }
+                        Ok(None) => verdict = "dropped:empty_or_inconsistent",
+                        Err(e) => {
+                            tracing::warn!("이미지 설명 실패 {path}: {e}");
+                            verdict = "dropped:error";
+                        }
+                    }
+                }
+            }
+            notes.push(serde_json::json!({"chapter": ci, "image": path, "verdict": verdict, "text": text}));
+            match text {
+                Some(t) => {
+                    rep.described += 1;
+                    paras.push(t);
+                }
+                None => rep.dropped += 1,
+            }
+        }
+        chapters.push((ch.title, paras));
+    }
+    rep.chunks = init_from_chapters(project, chapters, verbosity).await?;
+    std::fs::write(project.join("image_notes.json"), serde_json::to_string_pretty(&notes)?)?;
+    Ok(rep)
 }
 
 /// (제목, 문단들) 목록 → 문장 단위 청크(단일 낭독자) → DB. 반환: 청크 수.

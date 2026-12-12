@@ -19,8 +19,8 @@ async fn epub_chapters_become_chunks_and_titles() {
     }
     let p = std::env::temp_dir().join(format!("vf-epub-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&p);
-    let (n, skipped) = init_from_epub(&p, &buf.into_inner(), MathVerbosity::Natural).await.unwrap();
-    assert_eq!((n, skipped), (3, 0));
+    let r = init_from_epub(&p, &buf.into_inner(), MathVerbosity::Natural, None).await.unwrap();
+    assert_eq!((r.chunks, r.dropped), (3, 0));
     let titles: Vec<String> = serde_json::from_str(&std::fs::read_to_string(p.join("chapters.json")).unwrap()).unwrap();
     assert_eq!(titles, ["첫째 장", "둘째 장"]);
     let db = DbHandle::open(&db_path(&p)).unwrap();

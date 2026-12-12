@@ -15,6 +15,7 @@ dependencies = [
  "ab-tts",
  "ab-verifier",
  "anyhow",
+ "async-trait",
  "clap",
  "encoding_rs",
  "hex",
