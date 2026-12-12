@@ -22,6 +22,7 @@ pub struct AudioBuffer {
 
 #[cfg(feature = "onnx")]
 pub mod supertonic;
+pub mod qwen;
 
 #[async_trait]
 pub trait TtsEngine: Send + Sync {

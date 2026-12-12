@@ -120,6 +120,7 @@ dependencies = [
  "ab-core",
  "anyhow",
  "async-trait",
+ "hound",
  "ort",
  "serde_json",
  "tokio",
