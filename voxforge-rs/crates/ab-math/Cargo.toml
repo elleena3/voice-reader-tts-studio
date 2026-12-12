@@ -1,0 +1,10 @@
+[package]
+name = "ab-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab-core.workspace = true
+once_cell.workspace = true
+regex.workspace = true

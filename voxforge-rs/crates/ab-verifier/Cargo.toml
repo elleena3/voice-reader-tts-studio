@@ -1,0 +1,12 @@
+[package]
+name = "ab-verifier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab-core.workspace = true
+ab-math.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true

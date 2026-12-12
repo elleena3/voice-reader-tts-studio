@@ -1,0 +1,130 @@
+[policy]
+max_system_ram_budget_gb = 24.0
+safe_memory_ceiling_gb = 19.0
+internal_sample_rate = 24000
+verifier_sample_rate = 16000
+target_lufs = -18.0
+target_true_peak_dbtp = -1.5
+
+# ==========================================
+# Phase 1: 대본·화자·기호 문맥 분석 (LLM)
+# ==========================================
+[llm.qwen4_35b_iq3]
+display_name = "Qwen4-35B-A3B (UD-IQ3_XXS + NVMe PLE)"
+license = "Apache-2.0"
+backend = "llama_server"
+min_available_ram_gb = 19.0
+requires_nvme = true
+min_free_disk_gb = 35.0
+default_ctx = 6144
+kv_cache_type = "q8_0"
+extra_args = ["--mmap", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mlock"]
+estimated_tg_s = 6.5
+
+[llm.qwen4_35b_iq2]
+display_name = "Qwen4-35B-A3B (UD-IQ2_XXS + NVMe PLE)"
+license = "Apache-2.0"
+backend = "llama_server"
+min_available_ram_gb = 14.5
+requires_nvme = true
+min_free_disk_gb = 30.0
+default_ctx = 4096
+kv_cache_type = "q8_0"
+extra_args = ["--mmap", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mlock"]
+estimated_tg_s = 8.0
+
+[llm.qwen35_9b_q4]
+display_name = "Qwen3.5-9B (Q4_K_M)"
+license = "Apache-2.0"
+backend = "llama_server"
+min_available_ram_gb = 8.0
+requires_nvme = false
+min_free_disk_gb = 10.0
+default_ctx = 8192
+kv_cache_type = "q8_0"
+extra_args = ["-ctk", "q8_0", "-ctv", "q8_0"]
+estimated_tg_s = 12.0
+
+[llm.qwen35_4b_q4]
+display_name = "Qwen3.5-4B (Q4_K_M)"
+license = "Apache-2.0"
+backend = "llama_server"
+min_available_ram_gb = 4.5
+requires_nvme = false
+min_free_disk_gb = 5.0
+default_ctx = 8192
+kv_cache_type = "q8_0"
+extra_args = []
+estimated_tg_s = 22.0
+
+# ==========================================
+# Phase 2: 선택형 음성 합성 (TTS)
+# ==========================================
+[tts.qwen3_17b_anchor]
+display_name = "Qwen3-TTS 1.7B (GGML Q8_0 - Anchor & High)"
+license = "Apache-2.0"
+backend = "qwen3_ggml"
+supports_voice_design = true
+supports_cloning = true
+min_available_ram_gb = 5.0
+estimated_raw_rtf = 4.2
+sample_rate = 24000
+
+[tts.qwen3_06b_base]
+display_name = "Qwen3-TTS 0.6B (GGML Q8_0 - Cloning Main)"
+license = "Apache-2.0"
+backend = "qwen3_ggml"
+supports_voice_design = false
+supports_cloning = true
+min_available_ram_gb = 2.5
+estimated_raw_rtf = 2.1
+sample_rate = 24000
+
+[tts.supertonic_onnx]
+display_name = "Supertonic ONNX (CPU Fast Preset)"
+license = "Open-Weights"
+backend = "supertonic_ort"
+supports_voice_design = false
+supports_cloning = false
+min_available_ram_gb = 1.2
+estimated_raw_rtf = 0.25
+sample_rate = 44100
+
+[tts.kokoro_82m_en]
+display_name = "Kokoro-82M ONNX (English Only)"
+license = "Apache-2.0"
+backend = "kokoro_ort"
+supports_voice_design = false
+supports_cloning = false
+min_available_ram_gb = 0.8
+estimated_raw_rtf = 0.18
+sample_rate = 24000
+
+# ==========================================
+# Phase 3: 2축 역검증 (ASR + 화자 임베딩)
+# ==========================================
+[asr.cohere_transcribe2_nano]
+display_name = "Cohere Transcribe 2 Nano (450M ONNX INT4/8)"
+license = "Apache-2.0"
+backend = "cohere_ort"
+role = "tier1_filter"
+min_available_ram_gb = 0.8
+forced_mode = "verbatim"
+sample_rate = 16000
+
+[asr.cohere_transcribe2_2b]
+display_name = "Cohere Transcribe 2 (2B ONNX INT8 / CrispASR GGUF)"
+license = "Apache-2.0"
+backend = "cohere_ort"
+role = "tier2_judge"
+min_available_ram_gb = 3.2
+forced_mode = "verbatim"
+sample_rate = 16000
+
+[speaker.wespeaker_resnet34]
+display_name = "WeSpeaker ResNet34 ONNX"
+license = "Apache-2.0"
+backend = "wespeaker_ort"
+embedding_dim = 256
+min_available_ram_gb = 0.2
+sample_rate = 16000

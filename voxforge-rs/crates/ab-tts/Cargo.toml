@@ -1,0 +1,10 @@
+[package]
+name = "ab-tts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab-core.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true

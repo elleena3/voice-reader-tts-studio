@@ -1,0 +1,26 @@
+[package]
+name = "ab-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab-core.workspace = true
+ab-math.workspace = true
+ab-parser.workspace = true
+ab-profiler.workspace = true
+ab-tts.workspace = true
+ab-verifier.workspace = true
+ab-audio.workspace = true
+ab-bench.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "voxforge"
+path = "src/main.rs"
