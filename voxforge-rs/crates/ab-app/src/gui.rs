@@ -930,10 +930,6 @@ pub fn pick_llama_asset(release: &Value) -> Option<(String, String)> {
     best.map(|(_, n, u)| (n, u))
 }
 
-fn asset_names(release: &Value) -> String {
-    release["assets"].as_array().map(|v| v.iter().filter_map(|a| a["name"].as_str()).filter(|n| n.to_lowercase().contains("win")).collect::<Vec<_>>().join(", ")).unwrap_or_default()
-}
-
 async fn engine_download(State(app): State<App>, AxPath(id): AxPath<String>) -> Response {
     if id == "ffmpeg" { return download_ffmpeg(State(app)).await; }
     if id != "llama_server" { return err(StatusCode::NOT_IMPLEMENTED, "이 엔진은 아직 이 화면에서 받을 수 없어요"); }
@@ -948,10 +944,27 @@ async fn engine_download(State(app): State<App>, AxPath(id): AxPath<String>) -> 
         let cancel = app2.downloads.lock().unwrap().get("engine:llama_server").unwrap().cancel.clone();
         let a3 = app2.clone();
         let r = tokio::task::spawn_blocking(move || -> Result<bool> {
-            let out = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"]).output().context("curl 실행 실패")?;
-            anyhow::ensure!(out.status.success(), "llama.cpp 릴리스를 조회하지 못했어요: {}", String::from_utf8_lossy(&out.stderr).trim());
-            let rel: Value = serde_json::from_slice(&out.stdout)?;
-            let (name, url) = pick_llama_asset(&rel).with_context(|| format!("Windows용 llama-server 압축 파일을 찾지 못했어요. 릴리스의 Windows 파일: [{}]", asset_names(&rel)))?;
+            // 1) 릴리스 API로 최근 릴리스에서 찾기. 2) 안 되면 태그 없이 항상 최신을 가리키는 고정 주소(latest/download)로 받기.
+            //    (현재 llama.cpp CI는 Windows CPU용 파일을 `llama-bin-win-cpu-x64.zip`으로 올린다 — 릴리스 워크플로로 확인)
+            let mut why = String::new();
+            let mut found: Option<(String, String)> = None;
+            let api = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"]).output().context("curl 실행 실패")?;
+            if api.status.success() {
+                if let Ok(rels) = serde_json::from_slice::<Value>(&api.stdout) {
+                    let list: Vec<Value> = match rels { Value::Array(v) => v, other => vec![other] };
+                    let mut seen = vec![];
+                    for r in &list {
+                        if r["draft"].as_bool() == Some(true) || r["prerelease"].as_bool() == Some(true) { continue; }
+                        if let Some(x) = pick_llama_asset(r) { found = Some(x); break; }
+                        seen.push(format!("{}({}개 파일)", r["tag_name"].as_str().unwrap_or("?"), r["assets"].as_array().map_or(0, |a| a.len())));
+                    }
+                    if found.is_none() { why = format!("릴리스 목록에 Windows 파일 없음: [{}]", seen.join(", ")); }
+                } else { why = "릴리스 목록 형식을 읽지 못함".into(); }
+            } else { why = format!("릴리스 목록 조회 실패: {}", String::from_utf8_lossy(&api.stderr).trim()); }
+            let (name, url) = found.unwrap_or_else(|| {
+                set_dl(&a3, "engine:llama_server", |d| d.message = format!("고정 주소로 받는 중 ({why})"));
+                ("llama-bin-win-cpu-x64.zip".to_string(), "https://github.com/ggml-org/llama.cpp/releases/latest/download/llama-bin-win-cpu-x64.zip".to_string())
+            });
             set_dl(&a3, "engine:llama_server", |d| d.message = format!("{name} 받는 중"));
             let zip_part = bin_dir().join("llama.zip.part");
             if !download_file(&url, &zip_part, &cancel, |cur| set_dl(&a3, "engine:llama_server", |d| { d.done = cur; d.total = 0; }))? { return Ok(false); }
@@ -1287,6 +1300,11 @@ mod tests {
             {"name": "llama-b9999-bin-win-cpu-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/d.zip"},
             {"name": "llama-b9999-bin-ubuntu-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/e.zip"}]});
         assert_eq!(pick_llama_asset(&rel).unwrap().0, "llama-b9999-bin-win-cpu-x64.zip");
+        // 현재 이름 규칙(태그 없음)
+        let cur = json!({"assets": [
+            {"name": "llama-bin-win-cpu-arm64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9/a.zip"},
+            {"name": "llama-bin-win-cpu-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9/b.zip"}]});
+        assert_eq!(pick_llama_asset(&cur).unwrap().0, "llama-bin-win-cpu-x64.zip");
         // 옛 이름 규칙(avx2)도 받아들이고, avx512/noavx는 피한다.
         let old = json!({"assets": [
             {"name": "llama-b5000-bin-win-avx512-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b5000/a.zip"},
