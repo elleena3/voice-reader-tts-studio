@@ -30,6 +30,10 @@ $V import-script ./proj script.json              # (또는 analyze --server-bin 
 $V anchors ./proj $L                             # 보이스 배정 + 앵커 임베딩
 $V build ./proj --real $L --asr-bin /path/transcribe-cli
 $V review ./proj && $V export ./proj             # book.m4b / .srt / .lrc
+# 하이브리드: 주요 인물만 Qwen3-TTS 클로닝(느림, RTF≈4–7). 참조 wav ≥3초 + 전사 필요
+$V set-voice-ref ./proj char_chulsoo ref.wav "참조 문장 전사" $L
+$V build ./proj --real $L --asr-bin /path/transcribe-cli --qwen-bin /path/qwen-tts --qwen-libs /path/libdir
+# 화자 분석은 9B 이상 LLM 권장(4B는 대사 화자 분리 실패, docs/SPEC_v1.1_CHANGES.md §D)
 $V build ./proj --mock                           # 모델 없이 배선만 확인(사인파, 음성 아님)
 ```
 실제 모델 라이브 테스트(수동): `VOXFORGE_ORT_LIB=… VOXFORGE_MODELS=… VOXFORGE_ASR_BIN=… cargo test --features onnx -- --ignored`
