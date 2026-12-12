@@ -82,8 +82,30 @@ main>section{padding:22px 30px 40px}
 #projList{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
 #projList .proj{margin:0}
 #sents{max-height:calc(100vh - 400px)!important;min-height:200px}
-#s4 .bubble{padding:6px 12px;margin-bottom:8px;font-size:14px}#s4 #wave{height:110px}#s4 .card{padding:14px 18px}#editor{max-height:calc(100vh - 290px);overflow:auto}
+#s4 .bubble{padding:6px 12px;margin-bottom:8px;font-size:14px}#s4 #wave{height:84px}#s4 textarea{min-height:46px;height:52px}#s4 .legend{margin:2px 0!important}#s4 #editor h2{font-size:16px;margin:0 0 4px}#s4 .card{padding:14px 18px}#editor{max-height:calc(100vh - 290px);overflow:auto}
 @media(max-width:900px){body{grid-template-columns:64px 1fr}#side .nav{font-size:0}#side .nav::first-letter{font-size:18px}#side .logo b,#side .ver,#side #setup{display:none}#home{grid-template-columns:1fr}}
+
+.tabs{display:flex;gap:6px}.tab{background:#fff;color:var(--ink);border:1.5px solid var(--line);padding:8px 16px;border-radius:10px}.tab:hover{background:#f3f5fb}.tab.on{background:var(--soft);color:var(--pri);border-color:var(--pri)}
+#models{display:flex;flex-direction:column;height:100vh;overflow:hidden;padding-bottom:20px}
+.mpane{flex:1;min-height:0;overflow:auto}
+.mgrid{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:14px}
+.mlist,.mdetail{overflow:auto;min-height:0}
+.mdetail .mc{margin:0;border:0;box-shadow:none;padding:6px 8px}
+.mdetail{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.mcat{background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.mcat>summary{cursor:pointer;font-weight:700;padding:10px 14px;list-style:none}.mcat>summary::before{content:"▸ ";color:var(--mute)}.mcat[open]>summary::before{content:"▾ "}
+.mcat .cw{font-weight:400;font-size:12.5px;color:var(--mute);display:block;margin-left:16px}
+.mrow{display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid var(--line);cursor:pointer;font-size:14px}.mrow:hover{background:#f3f5fb}.mrow.sel{background:var(--soft);box-shadow:inset 3px 0 0 var(--pri)}
+.mrow .nm{flex:1;font-weight:600}
+
+/* 4단계는 한 화면 안에서 끝낸다: 파형(위) + 문장 목록(왼쪽) + 고치기(오른쪽), 각각 안에서만 스크롤 */
+#s4:not(.hide){display:flex;flex-direction:column;height:calc(100vh - 168px);min-height:460px}
+#s4 .bubble{display:none}
+#s4 .split{flex:1;min-height:0}
+#s4 .split>.card{overflow:auto;min-height:0}
+#s4 #sents{max-height:none!important;min-height:0}
+#s4 #editor{max-height:none}
+#s4>.row:last-child{margin-top:8px!important}#s4>.row:last-child button.big{padding:8px 18px;font-size:15px}
 </style>
 </head>
 <body>
@@ -117,17 +139,15 @@ main>section{padding:22px 30px 40px}
 
 <!-- 모델 관리자 -->
 <section id="models" class="hide">
-  <div class="card">
-    <h2>🧩 모델 관리자</h2>
-    <div class="mute" id="hwLine">내 컴퓨터를 확인하는 중...</div>
-    <div class="row" style="margin-top:10px">
-      <button id="btnRec" onclick="dlSet('recommended')">⭐ 추천 모델 모두 받기</button>
-      <button class="sec" onclick="dlSet('all')">📦 전부 받기 (도전하는 사람용)</button>
-      <button class="sec" onclick="refreshCatalog()">🔄 카탈로그 갱신</button><span class="mute" id="catInfo"></span>
-    </div>
-    <div class="mute" style="margin-top:8px">모든 모델은 컴퓨터 성능과 상관없이 받아서 써 볼 수 있어요. ⭐추천과 색깔 배지는 <b>내 컴퓨터 기준의 참고용</b>이에요. (실행 엔진이 이 PC에 없는 모델은 받아도 쓸 수 없어서 받기를 막아 두었어요.)</div>
+  <div class="row" style="margin-bottom:10px"><div class="grow"><div class="tabs" id="mTabs"><button class="tab on" data-t="list" onclick="mTab('list')">🧩 모델</button><button class="tab" data-t="cmp" onclick="mTab('cmp')">🎧 목소리 비교</button><button class="tab" data-t="eng" onclick="mTab('eng')">⚙ 실행 엔진</button></div></div>
+    <button class="sec small" onclick="refreshCatalog()">🔄 목록 새로고침</button><span class="mute" id="catInfo"></span></div>
+  <div class="mute" id="hwLine" style="margin-bottom:10px">내 컴퓨터를 확인하는 중...</div>
+  <div id="mp_list" class="mpane mgrid">
+    <div class="mlist" id="modelCats"></div>
+    <div class="mdetail" id="modelDetail"></div>
   </div>
-  <div class="card" id="cmpCard">
+  <div id="mp_cmp" class="mpane hide">
+<div class="card" id="cmpCard">
     <h2>🎧 목소리 비교해 보기</h2>
     <div class="mute">같은 문장을 여러 목소리·품질로 만들어서 귀로 비교해요. (음성 합성 모델 Supertonic-3 필요)</div>
     <textarea id="cmpText" rows="2" style="width:100%;margin-top:8px">안녕하세요. 오늘은 날씨가 참 맑고 바람이 시원하네요.</textarea>
@@ -135,8 +155,8 @@ main>section{padding:22px 30px 40px}
       <label class="mute"><input type="checkbox" id="cmpBlind"> 🙈 이름 가리고 듣기 (블라인드)</label></div>
     <div id="cmpOut" style="margin-top:10px"></div>
   </div>
-  <div id="modelCats"></div>
-  <div class="card"><h2>⚙ 실행 엔진 <span class="mute" style="font-weight:400">— 모델을 돌리는 프로그램</span></h2><div id="engines"></div></div>
+  </div>
+  <div id="mp_eng" class="mpane hide"><div class="card"><h2>⚙ 실행 엔진 <span class="mute" style="font-weight:400">— 모델을 돌리는 프로그램</span></h2><div id="engines"></div></div></div>
 </section>
 
 <!-- 프로젝트 -->
@@ -428,12 +448,22 @@ function setNav(n){['navHome','navModels'].forEach(i=>$(i).classList.toggle('on'
 function showModels(){setNav('navModels');cur=null;modelsOpen=true;$('home').classList.add('hide');$('proj').classList.add('hide');$('models').classList.remove('hide');loadModels()}
 const FIT={good:['내 PC에 맞음','good'],slow:['느릴 수 있음','slow'],low:['메모리 부족 위험','low']};
 const gb=mb=>mb>=1000?(mb/1000).toFixed(1)+'GB':mb+'MB';
-async function loadModels(){M=await api('/api/models');const h=M.hardware;
-  $('hwLine').innerHTML=`💻 내 컴퓨터: 메모리 <b>${h.ram_total_gb.toFixed(0)}GB</b> (지금 쓸 수 있는 ${h.ram_free_gb.toFixed(1)}GB) · CPU ${h.cores}코어${h.avx2?' · AVX2 지원':' · AVX2 없음(AI가 느려요)'} · 저장 공간 ${h.disk_free_gb.toFixed(0)}GB 남음`;
-  $('catInfo').textContent='카탈로그 '+M.updated;
-  const recMb=M.entries.filter(e=>e.recommended&&!e.installed&&e.engine_state!=='missing').reduce((a,e)=>a+e.size_mb,0);
-  $('btnRec').textContent='⭐ 추천 모델 모두 받기'+(recMb?` (${gb(recMb)})`:' (모두 받았어요)');$('btnRec').disabled=!recMb;
-  $('modelCats').innerHTML=M.categories.map(c=>`<div class="card"><h2>${c.name}</h2><div class="mute">${c.what}</div>${M.entries.filter(e=>e.category===c.id).map(entryCard).join('')}</div>`).join('');
+let selModel=null,mtab='list';
+function mTab(t){mtab=t;document.querySelectorAll('#mTabs .tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));['list','cmp','eng'].forEach(x=>$('mp_'+x).classList.toggle('hide',x!==t))}
+function selectModel(id){selModel=id;renderModels()}
+function miniStatus(e){const d=e.dl;if(d&&(d.state==='running'||d.state==='queued'))return `<span class="pill">${d.total?Math.round(100*d.done/d.total):0}%</span>`;
+  if(e.installed)return '<span class="pill ok">설치됨</span>';if(e.engine_state==='missing')return '<span class="pill warn">준비 중</span>';return '<span class="pill dim">안 받음</span>'}
+function renderModels(){if(!M)return;
+  if(!selModel||!M.entries.find(e=>e.id===selModel))selModel=(M.entries.find(e=>e.recommended)||M.entries[0]).id;
+  const open=new Set([...document.querySelectorAll('#modelCats details[open]')].map(d=>d.dataset.c));const first=!$('modelCats').children.length;
+  const selE=M.entries.find(e=>e.id===selModel);
+  $('modelCats').innerHTML=M.categories.map(c=>`<details class="mcat" data-c="${c.id}" ${(first?c.id===selE.category:open.has(c.id))?'open':''}><summary>${c.name}<span class="cw">${esc(c.what)}</span></summary>${M.entries.filter(e=>e.category===c.id).map(e=>`<div class="mrow ${e.id===selModel?'sel':''}" onclick="selectModel('${e.id}')"><span class="nm">${esc(e.name)}</span>${e.recommended?'<span class="pill rec">⭐</span>':''}${miniStatus(e)}</div>`).join('')}</details>`).join('');
+  $('modelDetail').innerHTML=entryCard(selE)}
+let lastM='';
+async function loadModels(){const nm=await api('/api/models');const sig=JSON.stringify(nm);if(sig===lastM&&M)return;lastM=sig;M=nm;const h=M.hardware;
+  $('hwLine').innerHTML=`💻 내 컴퓨터: 메모리 <b>${h.ram_total_gb.toFixed(0)}GB</b> (지금 쓸 수 있는 ${h.ram_free_gb.toFixed(1)}GB) · CPU ${h.cores}코어${h.avx2?' · AVX2 지원':' · AVX2 없음(AI가 느려요)'} · 저장 공간 ${h.disk_free_gb.toFixed(0)}GB 남음 · ⭐는 내 컴퓨터에 맞는 추천(참고용)`;
+  $('catInfo').textContent='목록 '+M.updated;
+  renderModels();
   $('engines').innerHTML=M.engines.map(engCard).join('')}
 function entryCard(e){const f=FIT[e.fit],d=e.dl,busy=d&&(d.state==='running'||d.state==='queued');
   const eng=e.engine_state;let status,btns='';
@@ -463,7 +493,6 @@ function engCard(g){const d=g.dl,busy=d&&d.state==='running';const st={ready:'<s
   return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div class="grow"><b>${esc(g.name)}</b> ${st}<div class="mute">${esc(g.what)}</div></div><div>${b}</div></div>`}
 async function dlOne(id){try{await api('/api/models/'+id+'/download',{method:'POST'});dlActive=true;loadModels()}catch(e){toast(e.message)}}
 async function dlEngine(id){try{await api('/api/engines/'+id+'/download',{method:'POST'});dlActive=true;loadModels()}catch(e){toast(e.message)}}
-async function dlSet(w){if(w==='all'&&!confirm('쓸 수 있는 모든 모델을 받아요. 용량이 매우 클 수 있어요(수 GB). 계속할까요?'))return;try{const r=await api('/api/models/download-set?which='+w,{method:'POST'});toast(r.queued?r.queued+'개 모델을 차례로 받아요':'받을 모델이 없어요');dlActive=true;loadModels()}catch(e){toast(e.message)}}
 async function delModel(id){if(!confirm('이 모델을 지울까요? 다시 받을 수 있어요.'))return;try{await api('/api/models/'+id+'/delete',{method:'POST'});loadModels();loadEnv()}catch(e){toast(e.message)}}
 async function refreshCatalog(){try{const r=await api('/api/models/refresh',{method:'POST'});toast('카탈로그 '+r.updated+' (모델 '+r.entries+'개)');loadModels()}catch(e){toast(e.message)}}
 const testOut={};
@@ -491,7 +520,7 @@ async function poll(){try{const {job}=await api('/api/job');const running=job&&j
     toast(job.state==='error'?'앗, 문제가 생겼어요: '+job.message:job.message);await loadEnv();await refreshProject();if(job.kind==='analyze'){renderAi();loadChars();loadDialogue()}
     if(job.kind==='edit'&&tl){const keep=[...sel];await loadTimeline(tl.chapter);sel=new Set(keep);renderSents();drawWave();showEditor()}}
   lastJobState=job?job.state:null}catch(e){}}
-setInterval(()=>{if(dlActive||modelsOpen)(modelsOpen?loadModels():Promise.resolve()).then(()=>dlActive&&loadEnv())},1500);setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
+setInterval(()=>{if(dlActive)(modelsOpen?loadModels():Promise.resolve()).then(()=>loadEnv())},1500);setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
 setNav('navHome');(async()=>{await loadEnv();await loadProjects();poll();checkUpdate();setInterval(checkUpdate,6*3600*1000)})();
 </script>
 </body>
