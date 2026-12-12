@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice Reader TTS Studio</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <h1>Voice Reader</h1>
+  </header>
+  <main>
+    <section aria-labelledby="text-heading">
+      <h2 id="text-heading">Text</h2>
+      <label for="text">Text to read</label>
+      <textarea id="text" rows="7" placeholder="Paste text here, or use the buttons below."></textarea>
+      <div class="row">
+        <button type="button" id="get-selection">Use selection</button>
+        <button type="button" id="get-page">Use whole page</button>
+        <button type="button" id="clear">Clear</button>
+      </div>
+    </section>
+
+    <section aria-labelledby="player-heading">
+      <h2 id="player-heading">Player</h2>
+      <div class="row">
+        <button type="button" id="play" class="primary">Play</button>
+        <button type="button" id="pause" disabled>Pause</button>
+        <button type="button" id="stop" disabled>Stop</button>
+        <button type="button" id="prev" disabled>Previous sentence</button>
+        <button type="button" id="next" disabled>Next sentence</button>
+      </div>
+      <p id="status" role="status" aria-live="polite">Ready.</p>
+      <ol id="sentences" aria-label="Sentences being read"></ol>
+    </section>
+
+    <section aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Voice settings</h2>
+      <div class="field">
+        <label for="voice">Voice</label>
+        <select id="voice"></select>
+      </div>
+      <div class="field">
+        <label for="rate">Speed: <output id="rate-out" for="rate">1.0×</output></label>
+        <input type="range" id="rate" min="0.5" max="2.5" step="0.1" value="1">
+      </div>
+      <div class="field">
+        <label for="pitch">Pitch: <output id="pitch-out" for="pitch">1.0</output></label>
+        <input type="range" id="pitch" min="0.5" max="2" step="0.1" value="1">
+      </div>
+      <div class="field">
+        <label for="volume">Volume: <output id="volume-out" for="volume">100%</output></label>
+        <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+      </div>
+    </section>
+  </main>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Voice Reader TTS Studio",
+  "version": "1.0.0",
+  "description": "Read selected text or whole web pages aloud with your choice of voice, speed and pitch, with the current sentence highlighted.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Open Voice Reader",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "background": { "service_worker": "service-worker.js" },
+  "side_panel": { "default_path": "sidepanel/sidepanel.html" },
+  "permissions": ["sidePanel", "storage", "contextMenus", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"]
+}
