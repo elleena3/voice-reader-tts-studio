@@ -81,7 +81,17 @@ fn exe_dir() -> Option<PathBuf> {
 }
 
 fn find_ffmpeg() -> bool {
-    std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    // 상태 조회(1.5초마다)마다 프로세스를 띄우지 않도록, 한 번 찾으면 기억한다.
+    static FOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if FOUND.load(std::sync::atomic::Ordering::Relaxed) { return true; }
+    let ok = find_ffmpeg_uncached();
+    if ok { FOUND.store(true, std::sync::atomic::Ordering::Relaxed); }
+    ok
+}
+
+fn find_ffmpeg_uncached() -> bool {
+    use ab_core::proc::Quiet;
+    std::process::Command::new("ffmpeg").quiet().arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
 }
 
 fn find_asr() -> Option<(PathBuf, PathBuf)> {
@@ -677,7 +687,7 @@ async fn preview(State(app): State<App>, Query(q): Query<PreviewQ>) -> Response 
 /// curl로 `url`을 `part`에 받는다(취소 가능). 취소되면 false. 진행 바이트는 콜백으로 알린다.
 fn download_file(url: &str, part: &Path, cancel: &CancellationToken, mut progress: impl FnMut(u64)) -> Result<bool> {
     std::fs::create_dir_all(part.parent().unwrap())?;
-    let mut child = std::process::Command::new("curl")
+    let mut child = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }
         .args(["-fsSL", "--retry", "3", "-o"]).arg(part).arg(url)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
         .spawn().context("curl 실행 실패")?;
@@ -928,7 +938,7 @@ async fn engine_download(State(app): State<App>, AxPath(id): AxPath<String>) -> 
         let cancel = app2.downloads.lock().unwrap().get("engine:llama_server").unwrap().cancel.clone();
         let a3 = app2.clone();
         let r = tokio::task::spawn_blocking(move || -> Result<bool> {
-            let out = std::process::Command::new("curl").args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"]).output().context("curl 실행 실패")?;
+            let out = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"]).output().context("curl 실행 실패")?;
             anyhow::ensure!(out.status.success(), "llama.cpp 릴리스를 조회하지 못했어요: {}", String::from_utf8_lossy(&out.stderr).trim());
             let rel: Value = serde_json::from_slice(&out.stdout)?;
             let (name, url) = pick_llama_asset(&rel).context("Windows용 llama-server 압축 파일을 찾지 못했어요(릴리스 이름 규칙이 바뀌었을 수 있어요)")?;

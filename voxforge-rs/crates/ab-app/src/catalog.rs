@@ -55,7 +55,7 @@ pub fn load(cache_dir: &Path) -> Catalog {
 }
 
 pub fn refresh(cache_dir: &Path) -> Result<Catalog> {
-    let out = Command::new("curl").args(["-fsSL", "--max-time", "20", REFRESH_URL]).output().context("curl 실행 실패")?;
+    let out = { use ab_core::proc::Quiet; Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", REFRESH_URL]).output().context("curl 실행 실패")?;
     anyhow::ensure!(out.status.success(), "카탈로그를 받지 못했어요(비공개 저장소이거나 인터넷 문제일 수 있어요): {}", String::from_utf8_lossy(&out.stderr).trim());
     let c: Catalog = serde_json::from_slice(&out.stdout).context("카탈로그 형식 오류")?;
     validate(&c)?;
@@ -149,7 +149,7 @@ pub fn download_entry(models: &Path, e: &Entry, cancel: &CancellationToken, mut 
         let part = models.join(format!("{}.part", f.path));
         std::fs::create_dir_all(dest.parent().unwrap())?;
         let base = done;
-        let mut child = Command::new("curl").args(["-fL", "--retry", "3", "-C", "-", "-sS", "-o"]).arg(&part).arg(&f.url)
+        let mut child = { use ab_core::proc::Quiet; Command::new("curl").quiet() }.args(["-fL", "--retry", "3", "-C", "-", "-sS", "-o"]).arg(&part).arg(&f.url)
             .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("curl 실행 실패")?;
         loop {
             if cancel.is_cancelled() { let _ = child.kill(); let _ = child.wait(); return Ok(false); }

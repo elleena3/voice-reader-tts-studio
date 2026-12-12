@@ -77,7 +77,7 @@ fn repo() -> String {
 }
 
 fn curl(args: &[&str], max_time: u32) -> Result<Vec<u8>> {
-    let mut cmd = Command::new("curl");
+    let mut cmd = { use ab_core::proc::Quiet; Command::new("curl").quiet() };
     cmd.args(["-fsSL", "--max-time", &max_time.to_string(), "-H", "User-Agent: voxforge-updater"]);
     // 비공개 저장소/속도 제한용 토큰(선택).
     if let Ok(t) = std::env::var("VOXFORGE_UPDATE_TOKEN") {

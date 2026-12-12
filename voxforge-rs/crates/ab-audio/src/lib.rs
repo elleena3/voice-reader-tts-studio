@@ -65,7 +65,7 @@ struct LoudnormStats {
 /// (2) 1-Pass 통계가 `-inf` 등 비유한값이면(무음 챕터) 2-Pass가 실패하므로 명시적 오류로 처리한다.
 /// (3) 실패 시 ffmpeg stderr 꼬리를 오류에 포함한다.
 pub fn encode_chapter_m4a_2pass(wav_path: &Path, m4a_out: &Path) -> Result<()> {
-    let p1 = Command::new("ffmpeg")
+    let p1 = { use ab_core::proc::Quiet; Command::new("ffmpeg").quiet() }
         .args(["-hide_banner", "-nostats", "-y", "-i"])
         .arg(wav_path)
         .args(["-af", "loudnorm=I=-18:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"])
@@ -83,7 +83,7 @@ pub fn encode_chapter_m4a_2pass(wav_path: &Path, m4a_out: &Path) -> Result<()> {
         "loudnorm=I=-18:TP=-1.5:LRA=11:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true",
         stats.input_i, stats.input_tp, stats.input_lra, stats.input_thresh, stats.target_offset
     );
-    let out = Command::new("ffmpeg")
+    let out = { use ab_core::proc::Quiet; Command::new("ffmpeg").quiet() }
         .args(["-hide_banner", "-nostats", "-y", "-i"])
         .arg(wav_path)
         .args(["-af", &filter, "-ar", &INTERNAL_SR.to_string(), "-ac", "1", "-c:a", "aac", "-b:a", "96k"])
@@ -124,7 +124,7 @@ pub fn remux_m4b_with_chapters(
         cursor_ms += dur_ms;
     }
 
-    let status = Command::new("ffmpeg")
+    let status = { use ab_core::proc::Quiet; Command::new("ffmpeg").quiet() }
         .args([
             "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", &concat_list.to_string_lossy(),
             "-i", &meta_file.to_string_lossy(),

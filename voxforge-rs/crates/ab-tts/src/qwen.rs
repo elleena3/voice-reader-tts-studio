@@ -90,7 +90,7 @@ impl TtsEngine for QwenCliEngine {
         let ld = std::env::join_paths(self.lib_dirs.iter().cloned().chain(std::env::var_os("LD_LIBRARY_PATH").into_iter().flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())))?;
         let res = tokio::task::spawn_blocking(move || -> Result<std::process::Output> {
             let limit = QwenCliEngine::timeout_for(&text);
-            let mut child = std::process::Command::new(bin).args(args).env("LD_LIBRARY_PATH", ld).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+            let mut child = { use ab_core::proc::Quiet; std::process::Command::new(bin).quiet() }.args(args).env("LD_LIBRARY_PATH", ld).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
             child.stdin.take().unwrap().write_all(text.as_bytes())?;
             let t0 = std::time::Instant::now();
             loop {

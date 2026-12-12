@@ -286,7 +286,7 @@ pub mod transcribe_cli {
             let (bin, model, threads, lang) = (self.bin.clone(), self.model.clone(), self.threads, lang.to_string());
             let wav2 = wav.clone();
             let res = tokio::task::spawn_blocking(move || {
-                let mut cmd = std::process::Command::new(bin);
+                let mut cmd = { use ab_core::proc::Quiet; std::process::Command::new(bin).quiet() };
                 cmd.args(["-q", "-l", &lang, "--style", "verbatim", "--timestamps", if with_timestamps { "word" } else { "none" }, "--threads", &threads.to_string(), "-m"]).arg(model).arg(&wav2);
                 cmd.output()
             })

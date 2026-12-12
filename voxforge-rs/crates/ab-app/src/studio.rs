@@ -143,7 +143,7 @@ fn atempo(pcm: &[f32], sr: u32, speed: f32) -> Result<Vec<f32>> {
     std::fs::create_dir_all(&tmp)?;
     let (i, o) = (tmp.join("in.wav"), tmp.join("out.wav"));
     write_wav_f32(&i, pcm, sr)?;
-    let st = Command::new("ffmpeg").args(["-y", "-v", "error", "-i"]).arg(&i).args(["-filter:a", &format!("atempo={speed:.3}")]).arg(&o).status().context("ffmpeg 실행 실패")?;
+    let st = { use ab_core::proc::Quiet; Command::new("ffmpeg").quiet() }.args(["-y", "-v", "error", "-i"]).arg(&i).args(["-filter:a", &format!("atempo={speed:.3}")]).arg(&o).status().context("ffmpeg 실행 실패")?;
     anyhow::ensure!(st.success(), "속도 변경 실패(ffmpeg)");
     let (out, osr) = read_wav_mono_f32(&o)?;
     let _ = std::fs::remove_dir_all(&tmp);
@@ -300,7 +300,7 @@ impl Default for Mp3Opts { fn default() -> Self { Self { bitrate_kbps: 128, lufs
 fn encode_mp3(pcm: &[f32], out: &Path, title: &str, o: &Mp3Opts) -> Result<()> {
     let tmp = out.with_extension("tmp.wav");
     write_wav_f32(&tmp, pcm, INTERNAL_SR)?;
-    let st = Command::new("ffmpeg").args(["-y", "-v", "error", "-i"]).arg(&tmp)
+    let st = { use ab_core::proc::Quiet; Command::new("ffmpeg").quiet() }.args(["-y", "-v", "error", "-i"]).arg(&tmp)
         .args(["-af", &format!("loudnorm=I={}:TP=-1.5:LRA=11", o.lufs.clamp(-30.0, -10.0)), "-ar", "44100", "-ac", "1", "-codec:a", "libmp3lame", "-b:a", &format!("{}k", o.bitrate_kbps.clamp(48, 320)), "-metadata", &format!("title={title}")])
         .arg(out).status().context("ffmpeg 실행 실패")?;
     let _ = std::fs::remove_file(&tmp);

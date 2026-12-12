@@ -27,7 +27,7 @@ impl LlmServer {
         if n_ctx > 8192 {
             bail!("n_ctx={n_ctx}: 명세상 상한은 8192");
         }
-        let mut cmd = Command::new(server_bin);
+        let mut cmd = { use ab_core::proc::Quiet; Command::new(server_bin).quiet() };
         cmd.arg("-m").arg(gguf).args(["-c", &n_ctx.to_string(), "-ctk", "q8_0", "-ctv", "q8_0", "-t", &threads.to_string(), "--port", &port.to_string(), "--host", "127.0.0.1"]);
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
         if let Some(dir) = server_bin.parent() {
