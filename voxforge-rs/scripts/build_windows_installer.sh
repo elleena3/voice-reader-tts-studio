@@ -10,7 +10,7 @@ STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 
 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
   cargo build --release --locked --target x86_64-pc-windows-gnu -p ab-app --features onnx
-cp target/x86_64-pc-windows-gnu/release/voxforge.exe "$STAGE/"
+cp target/x86_64-pc-windows-gnu/release/voxforge.exe target/x86_64-pc-windows-gnu/release/voxforge-gui.exe "$STAGE/"
 
 # Windows용 ONNX Runtime DLL (PyPI 휠에서 추출; MIT)
 W="$(mktemp -d)"

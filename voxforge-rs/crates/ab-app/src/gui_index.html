@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoxForge</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e4e7ec;--pri:#3b5bdb;--pri2:#2f49b3;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 "Segoe UI","Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:12px;padding:14px 24px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0}header .ver{color:var(--mute);font-size:12px}
+main{max-width:920px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 10px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+button{font:inherit;border:0;border-radius:8px;padding:9px 16px;background:var(--pri);color:#fff;cursor:pointer}
+button:hover{background:var(--pri2)}button:disabled{background:#b8c0d9;cursor:not-allowed}
+button.sec{background:#eef1f8;color:var(--ink)}button.sec:hover{background:#e0e5f2}
+button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad)}
+input[type=text],select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.mute{color:var(--mute);font-size:13px}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;background:#eef1f8}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.bar{height:10px;background:#e8ebf3;border-radius:6px;overflow:hidden;margin:8px 0}
+.bar>i{display:block;height:100%;background:var(--pri);width:0;transition:width .3s}
+.proj{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer}
+.proj:hover{background:#f3f5fb}
+.banner{background:#fff7e6;border:1px solid #ffd591;border-radius:10px;padding:10px 14px;margin-bottom:16px}
+.drop{border:2px dashed #c3cbe3;border-radius:12px;padding:22px;text-align:center;color:var(--mute);cursor:pointer}
+.drop.over{background:#eef2ff;border-color:var(--pri)}
+.chunk{border-top:1px solid var(--line);padding:10px 0}
+.chunk p{margin:4px 0}
+.steps li{margin:6px 0}
+.hide{display:none!important}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1c2230;color:#fff;padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:80vw}
+#toast.show{opacity:.95}
+</style>
+</head>
+<body>
+<header><h1>🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" id="btnHome" onclick="goHome()">내 책 목록</button></header>
+<main>
+<div id="updateBanner" class="banner hide"><div class="row"><div class="grow">🔔 새 버전 <b id="updVer"></b> 이(가) 있습니다.</div><button onclick="installUpdate()">지금 업데이트</button></div></div>
+
+<section id="setup" class="card hide">
+  <h2>처음 한 번만 준비하세요</h2>
+  <ol class="steps">
+    <li id="stModel"></li>
+    <li id="stFfmpeg"></li>
+    <li id="stAsr"></li>
+  </ol>
+  <div id="dlBox" class="hide"><div class="bar"><i id="dlBar"></i></div><div class="mute" id="dlMsg"></div></div>
+</section>
+
+<section id="home">
+  <div class="card">
+    <h2>새 오디오북 만들기</h2>
+    <div class="drop" id="drop" onclick="document.getElementById('file').click()">
+      책 파일(.txt / .epub)을 여기에 끌어다 놓거나 클릭해서 선택하세요
+      <input type="file" id="file" accept=".txt,.epub" class="hide">
+    </div>
+    <div id="newForm" class="row hide" style="margin-top:12px">
+      <input type="text" id="newName" class="grow" placeholder="책 이름">
+      <button id="btnCreate" onclick="createProject()">만들기</button>
+    </div>
+  </div>
+  <div class="card"><h2>내 책</h2><div id="projList" class="mute">아직 없습니다.</div></div>
+</section>
+
+<section id="proj" class="hide">
+  <div class="card">
+    <div class="row"><h2 id="pName" class="grow" style="margin:0"></h2><span id="pStat" class="pill"></span></div>
+    <div class="mute" id="pSummary" style="margin-top:6px"></div>
+  </div>
+
+  <div class="card">
+    <h2>1. 읽어 줄 목소리</h2>
+    <div class="row">
+      <select id="voice"></select>
+      <button class="sec" id="btnPreview" onclick="preview()">▶ 미리듣기</button>
+      <audio id="pv"></audio>
+    </div>
+    <div class="mute" style="margin-top:6px">이 버전은 한 가지 목소리로 책 전체를 읽습니다. (등장인물별 목소리 분리는 명령줄 고급 기능)</div>
+  </div>
+
+  <div class="card">
+    <h2>2. 변환</h2>
+    <div class="row">
+      <button id="btnBuild" onclick="startBuild()">변환 시작</button>
+      <button class="danger hide" id="btnCancel" onclick="cancelJob()">중지</button>
+    </div>
+    <div id="jobBox" class="hide"><div class="bar"><i id="jobBar"></i></div><div class="mute" id="jobMsg"></div></div>
+    <div class="mute" id="asrNote"></div>
+  </div>
+
+  <div class="card hide" id="reviewCard">
+    <h2>확인이 필요한 구간 <span class="pill" id="revCount"></span></h2>
+    <div class="mute">경고/실패한 문장입니다. 들어보고 괜찮으면 그대로 내보낼 수 있습니다(경고만 있는 경우). 실패 구간이 있으면 다시 변환을 눌러 재시도하세요.</div>
+    <div id="revList"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. 오디오북 만들기</h2>
+    <div class="row">
+      <button id="btnExport" onclick="startExport()">M4B 오디오북 만들기</button>
+      <a id="dlLink" class="hide" download><button class="sec" type="button">⬇ 내려받기</button></a>
+    </div>
+    <div class="mute" id="exportNote"></div>
+  </div>
+</section>
+</main>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+let env=null,cur=null,pendingFile=null,lastJobState=null;
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),3500)}
+async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function loadEnv(){
+  env=await api('/api/env');
+  $('ver').textContent='v'+env.version;
+  const ready=env.tts_ready&&env.ffmpeg;
+  $('setup').classList.toggle('hide',ready&&true);
+  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':
+    env.tts_supported?`<span class="bad">✘</span> 음성 모델이 없습니다 (약 ${env.models_total_mb}MB, 인터넷 필요) <button onclick="dlModels()" id="btnDl">내려받기</button>`:
+    '<span class="bad">✘</span> 이 빌드에는 음성 엔진이 없습니다';
+  $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 확인됨':
+    `<span class="bad">✘</span> <b>ffmpeg</b>가 필요합니다(오디오북 파일 생성, 약 180MB, 인터넷 필요) <button onclick="dlFfmpeg()">내려받기</button> <span class="mute">LGPL 빌드(BtbN)를 내려받아 사용합니다</span>`;
+  $('stAsr').innerHTML=env.asr?'<span class="ok">✔</span> 받아쓰기 검증기 있음(품질 자동 검증)':
+    '<span class="warn">△</span> 받아쓰기 검증기(transcribe-cli)가 없습니다 → 소리 신호 검사만 하고, 문장이 정확히 읽혔는지는 검증하지 않습니다';
+  $('asrNote').textContent=env.asr?'':'※ 받아쓰기 검증 없이 변환합니다. “통과”는 무음/잘림 같은 신호 검사만 통과했다는 뜻이므로 중요한 책은 직접 들어 보세요.';
+  $('voice').innerHTML=env.voices.map(v=>`<option value="${v.id}">${v.label} (${v.id})</option>`).join('');
+  $('voice').value=localStorage.getItem('voice')||'F2';
+}
+$('voice').addEventListener('change',e=>localStorage.setItem('voice',e.target.value));
+
+function goHome(){cur=null;$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
+async function loadProjects(){
+  const {projects}=await api('/api/projects');
+  $('projList').innerHTML=projects.length?projects.map(p=>`<div class="proj" onclick="openProject(decodeURIComponent('${encodeURIComponent(p.name)}'))"><b class="grow">${esc(p.name)}</b>${p.exported?'<span class="pill ok">오디오북 완성</span>':''}<span>›</span></div>`).join(''):'아직 없습니다. 위에서 책 파일을 선택하세요.';
+}
+const drop=$('drop');
+['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>pick(e.dataTransfer.files[0]));
+$('file').addEventListener('change',e=>pick(e.target.files[0]));
+function pick(f){if(!f)return;if(!/\.(txt|epub)$/i.test(f.name)){toast('.txt 또는 .epub 파일만 가능합니다');return}
+  pendingFile=f;$('newForm').classList.remove('hide');$('newName').value=f.name.replace(/\.(txt|epub)$/i,'').replace(/[^\p{L}\p{N} ._()-]/gu,'').slice(0,60);
+  drop.firstChild.textContent='선택됨: '+f.name+' ('+Math.round(f.size/1024)+'KB)'}
+async function createProject(){
+  if(!pendingFile)return;const name=$('newName').value.trim();if(!name){toast('책 이름을 입력하세요');return}
+  $('btnCreate').disabled=true;$('btnCreate').textContent='분석 중...';
+  try{const r=await api(`/api/projects?name=${encodeURIComponent(name)}&file=${encodeURIComponent(pendingFile.name)}`,{method:'POST',body:await pendingFile.arrayBuffer()});
+    toast(r.message);pendingFile=null;$('newForm').classList.add('hide');drop.firstChild.textContent='책 파일(.txt / .epub)을 여기에 끌어다 놓거나 클릭해서 선택하세요';
+    openProject(name)}
+  catch(e){toast(e.message)}finally{$('btnCreate').disabled=false;$('btnCreate').textContent='만들기'}
+}
+async function openProject(name){
+  cur=name;$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
+}
+async function refreshProject(){
+  if(!cur)return;const p=await api('/api/projects/'+encodeURIComponent(cur));
+  $('pName').textContent=p.name;const c=p.counts;const done=(c.Passed||0)+(c.Warning||0);
+  $('pSummary').textContent=`챕터 ${p.chapters}개 · 문장 구간 ${p.chunks}개 · 완료 ${done} · 대기 ${c.Pending||0} · 확인 필요 ${(c.NeedsManualFix||0)+(c.Warning||0)}`;
+  $('pStat').textContent=p.exported?'오디오북 완성':(done===p.chunks&&p.chunks?'변환 완료':'변환 전');
+  const rv=p.problems;$('reviewCard').classList.toggle('hide',!rv.length);$('revCount').textContent=rv.length;
+  $('revList').innerHTML=rv.map(x=>`<div class="chunk"><div><span class="pill ${x.status==='Warning'?'warn':'bad'}">${x.status==='Warning'?'경고':'실패'}</span> ${x.cer!=null?'오차 '+(x.cer*100).toFixed(1)+'%':''}</div><p>${esc(x.text)}</p>${x.has_audio?`<audio controls preload="none" src="/api/projects/${encodeURIComponent(cur)}/audio/${x.id}"></audio>`:''}</div>`).join('');
+  const dl=$('dlLink');dl.classList.toggle('hide',!p.exported);dl.href='/api/projects/'+encodeURIComponent(cur)+'/download';dl.download=cur+'.m4b';
+  $('exportNote').textContent=p.exported?'':'모든 구간이 통과/경고 상태여야 만들 수 있습니다.';
+}
+async function preview(){
+  $('btnPreview').disabled=true;$('btnPreview').textContent='만드는 중...';
+  try{const r=await fetch('/api/preview?voice='+$('voice').value);if(!r.ok)throw new Error((await r.json()).error);
+    const a=$('pv');a.src=URL.createObjectURL(await r.blob());a.play()}catch(e){toast(e.message)}
+  finally{$('btnPreview').disabled=false;$('btnPreview').textContent='▶ 미리듣기'}
+}
+async function startBuild(){try{await api(`/api/projects/${encodeURIComponent(cur)}/build?voice=${$('voice').value}`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function startExport(){try{await api(`/api/projects/${encodeURIComponent(cur)}/export`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function dlModels(){try{await api('/api/models/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function dlFfmpeg(){try{await api('/api/ffmpeg/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function cancelJob(){await api('/api/job/cancel',{method:'POST'})}
+async function checkUpdate(){try{const u=await api('/api/update');if(u.available){$('updVer').textContent=u.version;$('updateBanner').classList.remove('hide')}}catch(e){}}
+async function installUpdate(){try{await api('/api/update/install',{method:'POST'});toast('내려받는 중... 완료되면 자동으로 설치됩니다')}catch(e){toast(e.message)}}
+
+async function poll(){
+  try{
+    const {job}=await api('/api/job');const running=job&&job.state==='running';
+    const isModel=job&&job.kind==='models';
+    $('dlBox').classList.toggle('hide',!(job&&isModel&&(running||job.state==='error')));
+    if(job&&isModel){$('dlBar').style.width=(job.total?100*job.completed/job.total:0)+'%';$('dlMsg').textContent=job.message+(running&&job.total?` (${job.completed}/${job.total}MB)`:'')}
+    const show=job&&!isModel&&job.kind!=='update'&&job.project===cur;
+    $('jobBox').classList.toggle('hide',!show);
+    if(show){$('jobBar').style.width=(job.total&&job.kind==='build'?100*job.completed/job.total:(running?15:100))+'%';
+      $('jobMsg').textContent=job.message+(job.kind==='build'&&job.total?` (${job.completed}/${job.total})`:'')}
+    $('btnCancel').classList.toggle('hide',!running);
+    ['btnBuild','btnExport','btnPreview'].forEach(i=>$(i)&&($(i).disabled=!!running));
+    if(lastJobState==='running'&&job&&job.state!=='running'){
+      if(job.state==='error')toast('오류: '+job.message);else if(job.message)toast(job.message);
+      await loadEnv();await refreshProject();
+    }
+    lastJobState=job?job.state:null;
+  }catch(e){}
+}
+setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
+(async()=>{await loadEnv();await loadProjects();poll();checkUpdate()})();
+</script>
+</body>
+</html>

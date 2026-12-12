@@ -19,15 +19,20 @@ CPU 전용·RAM 24GB 이하 환경에서 한국어 도서를 다화자 오디오
 `models/`(gitignore): `wespeaker.onnx`, `cohere-nano-q4.gguf`, `qwen35-4b-q4.gguf`(선택), `st3/`(Supertone/supertonic-3의 `onnx/*`, `voice_styles/*`).
 외부 바이너리: `libonnxruntime.so`(PyPI `onnxruntime` 휠 안), `transcribe-cli`([transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) 소스 빌드), `llama-server`(llama.cpp, 선택).
 
-## 설치 (Windows)
-GitHub Releases에서 `voxforge-setup-<버전>.exe`를 받아 실행합니다(사용자 단위 설치, 관리자 권한 불필요).
-시작 메뉴의 "VoxForge 명령 프롬프트"에서 `voxforge --help`. ONNX Runtime DLL은 설치 파일에 포함됩니다.
-모델 파일, ffmpeg, `transcribe-cli`/`llama-server`/`qwen-tts`(Windows용 빌드)는 포함되지 않습니다.
+## 설치 (Windows) — 그래픽 화면(UI)
+`voxforge-setup-<버전>.exe`를 실행하면 **바탕화면과 시작 메뉴에 "VoxForge" 바로가기**가 생깁니다(사용자 단위 설치, 관리자 권한 불필요).
+바로가기를 열면 앱 창(Edge)이 뜨고 다음 순서로 진행합니다.
+1. **처음 한 번 준비:** 화면의 [내려받기] 버튼으로 음성 모델(약 400MB)과 ffmpeg(약 180MB)를 받습니다.
+2. 책 파일(.txt/.epub)을 끌어다 놓고 → 목소리 선택(미리듣기) → [변환 시작] → [M4B 오디오북 만들기] → [내려받기].
+3. 경고/실패 구간은 화면에서 바로 들어보고 확인합니다.
+
+UI는 한 가지 목소리로 책 전체를 읽는 기본 흐름입니다. 등장인물별 목소리, Qwen 클로닝, LLM 화자 분석은 명령줄(`voxforge`)의 고급 기능입니다.
+받아쓰기 검증기(`transcribe-cli`)가 없으면 문장이 정확히 읽혔는지는 검증하지 않고 소리 신호 검사만 합니다(화면에 안내가 표시됨).
 설치 파일은 코드 서명이 없어 SmartScreen 경고가 뜰 수 있습니다.
 
-**자동 업데이트:** 실행 시 하루 1회 새 버전을 조회해 알리고, 터미널이면 바로 설치할지 묻습니다. 수동: `voxforge update [--check] [-y]`.
-내려받은 설치 파일은 릴리스의 `.sha256`과 대조해 불일치하면 삭제·중단합니다. 알림 끄기: `VOXFORGE_NO_UPDATE_CHECK=1`.
-릴리스 발행: `voxforge-vX.Y.Z` 태그 푸시 → `.github/workflows/voxforge-release.yml`이 빌드·업로드. 로컬 빌드: `scripts/build_windows_installer.sh`.
+**자동 업데이트:** 앱 화면에 새 버전 알림이 뜨고 [지금 업데이트]로 내려받아 설치합니다(CLI: `voxforge update [--check] [-y]`).
+내려받은 설치 파일은 릴리스의 `.sha256`과 대조해 불일치하면 삭제·중단합니다. 알림 끄기(CLI): `VOXFORGE_NO_UPDATE_CHECK=1`.
+릴리스 발행: `voxforge-vX.Y.Z` 태그 푸시 → `.github/workflows/voxforge-release.yml`. 로컬 빌드: `scripts/build_windows_installer.sh`.
 
 ## 사용
 ```bash

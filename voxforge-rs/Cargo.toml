@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -42,6 +42,7 @@ rubato = "0.16"
 chardetng = "0.1"
 encoding_rs = "0.8"
 clap = { version = "4.5", features = ["derive"] }
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio", "json", "query"] }
 chrono = { version = "0.4", features = ["serde"] }
 libc = "0.2"
 windows-sys = { version = "0.59", features = [

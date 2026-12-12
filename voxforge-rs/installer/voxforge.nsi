@@ -19,6 +19,8 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\voxforge-gui.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "VoxForge 지금 실행"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -27,6 +29,7 @@ SetCompressor /SOLID lzma
 Section "Install"
   SetOutPath "$INSTDIR"
   File "${STAGE}\voxforge.exe"
+  File "${STAGE}\voxforge-gui.exe"
   File "${STAGE}\onnxruntime.dll"
   File "${STAGE}\onnxruntime_providers_shared.dll"
   File "${STAGE}\README.md"
@@ -49,12 +52,16 @@ Section "Install"
 
   ; 시작 메뉴: PATH가 잡힌 명령 프롬프트
   CreateDirectory "$SMPROGRAMS\VoxForge"
+  CreateShortcut "$SMPROGRAMS\VoxForge\VoxForge.lnk" "$INSTDIR\voxforge-gui.exe" "" "$INSTDIR\voxforge-gui.exe" 0
+  CreateShortcut "$DESKTOP\VoxForge.lnk" "$INSTDIR\voxforge-gui.exe" "" "$INSTDIR\voxforge-gui.exe" 0
   CreateShortcut "$SMPROGRAMS\VoxForge\VoxForge 명령 프롬프트.lnk" "$INSTDIR\voxforge-shell.cmd" "" "$SYSDIR\cmd.exe" 0
   CreateShortcut "$SMPROGRAMS\VoxForge\VoxForge 제거.lnk" "$INSTDIR\uninstall.exe"
 SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\voxforge.exe"
+  Delete "$INSTDIR\voxforge-gui.exe"
+  Delete "$DESKTOP\VoxForge.lnk"
   Delete "$INSTDIR\onnxruntime.dll"
   Delete "$INSTDIR\onnxruntime_providers_shared.dll"
   Delete "$INSTDIR\README.md"

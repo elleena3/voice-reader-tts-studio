@@ -24,7 +24,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+hound.workspace = true
+axum.workspace = true
+zip.workspace = true
 
 [features]
 onnx = ["ab-tts/onnx", "ab-verifier/onnx"]
@@ -43,3 +47,7 @@ serde_json.workspace = true
 encoding_rs.workspace = true
 rusqlite.workspace = true
 zip.workspace = true
+
+[[bin]]
+name = "voxforge-gui"
+path = "src/bin/voxforge-gui.rs"
