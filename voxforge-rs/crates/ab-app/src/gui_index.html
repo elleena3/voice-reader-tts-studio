@@ -5,205 +5,352 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VoxForge</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mute:#667085;--line:#e4e7ec;--pri:#3b5bdb;--pri2:#2f49b3;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
+:root{--bg:#f4f6fb;--card:#fff;--ink:#1d2433;--mute:#667085;--line:#e3e7f0;--pri:#4263eb;--pri2:#3451c7;--ok:#12a150;--warn:#e08a00;--bad:#d92d20;--soft:#eef2ff}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.5 "Segoe UI","Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;align-items:center;gap:12px;padding:14px 24px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-header h1{font-size:18px;margin:0}header .ver{color:var(--mute);font-size:12px}
-main{max-width:920px;margin:0 auto;padding:20px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
-.card h2{font-size:16px;margin:0 0 10px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.grow{flex:1}
-button{font:inherit;border:0;border-radius:8px;padding:9px 16px;background:var(--pri);color:#fff;cursor:pointer}
-button:hover{background:var(--pri2)}button:disabled{background:#b8c0d9;cursor:not-allowed}
-button.sec{background:#eef1f8;color:var(--ink)}button.sec:hover{background:#e0e5f2}
-button.danger{background:#fff;color:var(--bad);border:1px solid var(--bad)}
-input[type=text],select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
-.mute{color:var(--mute);font-size:13px}
-.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;background:#eef1f8}
+body{margin:0;font:16px/1.55 "Segoe UI","Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:14px;padding:12px 24px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+header h1{font-size:20px;margin:0;cursor:pointer}header .ver{color:var(--mute);font-size:12px}
+main{max-width:1040px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:16px}
+.card h2{font-size:19px;margin:0 0 6px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.grow{flex:1}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:11px 20px;background:var(--pri);color:#fff;cursor:pointer}
+button:hover{background:var(--pri2)}button:disabled{background:#b9c2e0;cursor:not-allowed}
+button.sec{background:var(--soft);color:var(--pri)}button.sec:hover{background:#dfe6ff}
+button.danger{background:#fff;color:var(--bad);border:1.5px solid var(--bad)}
+button.big{padding:14px 28px;font-size:17px}
+button.small{padding:5px 12px;font-size:13px;border-radius:9px}
+input[type=text],input[type=number],select,textarea{font:inherit;padding:9px 11px;border:1.5px solid var(--line);border-radius:10px;background:#fff;max-width:100%}
+textarea{width:100%;min-height:70px}
+.mute{color:var(--mute);font-size:14px}
+.pill{display:inline-block;padding:1px 10px;border-radius:99px;font-size:12px;background:#eef1f8;font-weight:600}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.bar{height:10px;background:#e8ebf3;border-radius:6px;overflow:hidden;margin:8px 0}
-.bar>i{display:block;height:100%;background:var(--pri);width:0;transition:width .3s}
-.proj{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer}
-.proj:hover{background:#f3f5fb}
-.banner{background:#fff7e6;border:1px solid #ffd591;border-radius:10px;padding:10px 14px;margin-bottom:16px}
-.drop{border:2px dashed #c3cbe3;border-radius:12px;padding:22px;text-align:center;color:var(--mute);cursor:pointer}
-.drop.over{background:#eef2ff;border-color:var(--pri)}
-.chunk{border-top:1px solid var(--line);padding:10px 0}
-.chunk p{margin:4px 0}
-.steps li{margin:6px 0}
+.pill.ok{background:#e6f7ee}.pill.warn{background:#fff4de}.pill.bad{background:#fde8e6}
+.bar{height:12px;background:#e8ebf3;border-radius:7px;overflow:hidden;margin:10px 0}.bar>i{display:block;height:100%;background:var(--pri);width:0;transition:width .3s}
 .hide{display:none!important}
-#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1c2230;color:#fff;padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:80vw}
-#toast.show{opacity:.95}
+.stepper{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+.step{flex:1;min-width:130px;padding:10px 12px;border-radius:14px;background:#fff;border:1.5px solid var(--line);cursor:pointer;text-align:center;font-weight:600;font-size:14px}
+.step .n{display:inline-block;width:24px;height:24px;line-height:24px;border-radius:50%;background:#e8ebf3;margin-right:6px;font-size:13px}
+.step.on{border-color:var(--pri);background:var(--soft);color:var(--pri)}.step.on .n{background:var(--pri);color:#fff}
+.step.done .n{background:var(--ok);color:#fff}
+.bubble{background:#fffbe6;border:1px solid #ffe58f;border-radius:14px;padding:10px 14px;margin-bottom:14px}
+.pro{margin-top:12px;border:1.5px dashed #c9d2f0;border-radius:14px;padding:4px 14px;background:#fafbff}
+.pro>summary{cursor:pointer;font-weight:700;color:var(--pri);padding:8px 0}
+.pro .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 18px;padding:6px 0 12px}
+.pro label{display:block;font-size:14px;font-weight:600}.pro label small{display:block;font-weight:400;color:var(--mute)}
+.drop{border:2.5px dashed #b8c4ee;border-radius:18px;padding:34px;text-align:center;color:var(--mute);cursor:pointer;font-size:17px}
+.drop.over{background:var(--soft);border-color:var(--pri)}
+.proj{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:8px;cursor:pointer;background:#fff}
+.proj:hover{background:#f3f5fb}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:middle;font-size:14px}th{font-size:13px;color:var(--mute);border-top:0}
+#wave{width:100%;height:150px;display:block;background:#fbfcff;border:1.5px solid var(--line);border-radius:12px;cursor:pointer}
+.sent{display:flex;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;border:1.5px solid transparent;align-items:flex-start}
+.sent:hover{background:#f3f5fb}.sent.sel{border-color:var(--pri);background:var(--soft)}.sent.play{box-shadow:inset 4px 0 0 var(--pri)}
+.sent .t{flex:1}.sent .who{font-size:12px;color:var(--mute)}
+.dot{width:12px;height:12px;border-radius:50%;margin-top:7px;flex:none;background:#c7cde0}.dot.Passed{background:var(--ok)}.dot.Warning{background:var(--warn)}.dot.NeedsManualFix{background:var(--bad)}
+.diff .del{background:#fde8e6;color:var(--bad);text-decoration:line-through}.diff .ins{background:#fff4de;color:#9a5b00;font-weight:700}
+.legend span{margin-right:14px;font-size:13px;color:var(--mute)}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2433;color:#fff;padding:11px 20px;border-radius:12px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:80vw;z-index:50}
+#toast.show{opacity:.96}
+.banner{background:#fff7e6;border:1px solid #ffd591;border-radius:12px;padding:10px 14px;margin-bottom:16px}
+.split{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}@media(max-width:860px){.split{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><h1>🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" id="btnHome" onclick="goHome()">내 책 목록</button></header>
+<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button></header>
 <main>
-<div id="updateBanner" class="banner hide"><div class="row"><div class="grow">🔔 새 버전 <b id="updVer"></b> 이(가) 있습니다.</div><button onclick="installUpdate()">지금 업데이트</button></div></div>
+<div id="updateBanner" class="banner hide"><div class="row"><div class="grow">🔔 새 버전 <b id="updVer"></b> 이(가) 있습니다.</div><button class="small" onclick="installUpdate()">지금 업데이트</button></div></div>
 
+<!-- 준비 -->
 <section id="setup" class="card hide">
-  <h2>처음 한 번만 준비하세요</h2>
-  <ol class="steps">
-    <li id="stModel"></li>
-    <li id="stFfmpeg"></li>
-    <li id="stAsr"></li>
+  <h2>🧰 처음 한 번만 준비하면 돼요</h2>
+  <ol style="padding-left:20px;margin:8px 0">
+    <li id="stModel"></li><li id="stFfmpeg"></li><li id="stAsr"></li>
   </ol>
   <div id="dlBox" class="hide"><div class="bar"><i id="dlBar"></i></div><div class="mute" id="dlMsg"></div></div>
 </section>
 
+<!-- 홈 = 1단계 책 넣기 -->
 <section id="home">
   <div class="card">
-    <h2>새 오디오북 만들기</h2>
-    <div class="drop" id="drop" onclick="document.getElementById('file').click()">
-      책 파일(.txt / .epub)을 여기에 끌어다 놓거나 클릭해서 선택하세요
-      <input type="file" id="file" accept=".txt,.epub" class="hide">
-    </div>
-    <div id="newForm" class="row hide" style="margin-top:12px">
-      <input type="text" id="newName" class="grow" placeholder="책 이름">
-      <button id="btnCreate" onclick="createProject()">만들기</button>
-    </div>
+    <h2>① 책을 넣어 주세요</h2>
+    <div class="mute" style="margin-bottom:10px">글로 된 책 파일(.txt, .epub)을 여기에 놓으면 AI가 읽기 좋게 문장으로 나눠 줘요.</div>
+    <div class="drop" id="drop" onclick="document.getElementById('file').click()">📄 책 파일을 여기에 끌어다 놓거나 눌러서 고르세요
+      <input type="file" id="file" accept=".txt,.epub" class="hide"></div>
+    <div id="newForm" class="row hide" style="margin-top:12px"><input type="text" id="newName" class="grow" placeholder="책 이름"><button id="btnCreate" onclick="createProject()">시작하기</button></div>
   </div>
-  <div class="card"><h2>내 책</h2><div id="projList" class="mute">아직 없습니다.</div></div>
+  <div class="card"><h2>📚 내 책</h2><div id="projList" class="mute">아직 없어요.</div></div>
 </section>
 
+<!-- 프로젝트 -->
 <section id="proj" class="hide">
-  <div class="card">
-    <div class="row"><h2 id="pName" class="grow" style="margin:0"></h2><span id="pStat" class="pill"></span></div>
-    <div class="mute" id="pSummary" style="margin-top:6px"></div>
-  </div>
+  <div class="row" style="margin-bottom:8px"><h2 id="pName" class="grow" style="margin:0;font-size:22px"></h2><span id="pStat" class="pill"></span></div>
+  <div class="stepper" id="stepper"></div>
 
-  <div class="card">
-    <h2>1. 읽어 줄 목소리</h2>
-    <div class="row">
-      <select id="voice"></select>
-      <button class="sec" id="btnPreview" onclick="preview()">▶ 미리듣기</button>
-      <audio id="pv"></audio>
+  <!-- ② 목소리 정하기 -->
+  <div id="s2" class="stp">
+    <div class="bubble">🎭 <b>누가 말하는지</b> 정해 주세요. 글을 읽어 주는 <b>해설</b>과, 따옴표 안의 <b>대사</b>를 나눠서 각자 다른 목소리를 줄 수 있어요.</div>
+    <div class="card">
+      <h2>1. 해설 목소리</h2>
+      <div class="row"><select id="voice"></select><button class="sec" id="btnPreview" onclick="preview('voice')">▶ 들어보기</button><audio id="pv"></audio></div>
     </div>
-    <div class="mute" style="margin-top:6px">이 버전은 한 가지 목소리로 책 전체를 읽습니다. (등장인물별 목소리 분리는 명령줄 고급 기능)</div>
-  </div>
-
-  <div class="card">
-    <h2>2. 변환</h2>
-    <div class="row">
-      <button id="btnBuild" onclick="startBuild()">변환 시작</button>
-      <button class="danger hide" id="btnCancel" onclick="cancelJob()">중지</button>
+    <div class="card">
+      <h2>2. 대사와 해설 나누기</h2>
+      <div class="mute">따옴표(" ")로 된 말은 “대사”로, 나머지는 “해설”로 나눠요. AI 없이도 바로 돼요.</div>
+      <div class="row" style="margin-top:10px"><button id="btnSplit" onclick="doSplit()">✂ 대사 / 해설 나누기</button><span class="mute" id="splitInfo"></span></div>
+      <div class="mute" style="margin-top:10px">🤖 <b>AI가 대사 주인을 자동으로 찾아 주기</b>는 큰 AI 모델(약 5GB)과 실행 엔진이 필요해서 이 버전의 화면에는 아직 없어요. 지금은 아래에서 직접 정할 수 있어요.</div>
     </div>
-    <div id="jobBox" class="hide"><div class="bar"><i id="jobBar"></i></div><div class="mute" id="jobMsg"></div></div>
-    <div class="mute" id="asrNote"></div>
-  </div>
-
-  <div class="card hide" id="reviewCard">
-    <h2>확인이 필요한 구간 <span class="pill" id="revCount"></span></h2>
-    <div class="mute">경고/실패한 문장입니다. 들어보고 괜찮으면 그대로 내보낼 수 있습니다(경고만 있는 경우). 실패 구간이 있으면 다시 변환을 눌러 재시도하세요.</div>
-    <div id="revList"></div>
-  </div>
-
-  <div class="card">
-    <h2>3. 오디오북 만들기</h2>
-    <div class="row">
-      <button id="btnExport" onclick="startExport()">M4B 오디오북 만들기</button>
-      <a id="dlLink" class="hide" download><button class="sec" type="button">⬇ 내려받기</button></a>
+    <div class="card">
+      <h2>3. 등장인물과 목소리</h2>
+      <table id="charTable"></table>
+      <details class="pro" open><summary>➕ 등장인물 추가하기</summary>
+        <div class="row" style="padding:8px 0 12px">
+          <input type="text" id="cName" placeholder="이름 (예: 철수)" size="10">
+          <select id="cGender"><option value="male">남자</option><option value="female">여자</option><option value="unknown">모르겠어요</option></select>
+          <select id="cAge"><option value="child">어린이</option><option value="teen">청소년</option><option value="adult" selected>어른</option><option value="senior">노인</option></select>
+          <input type="text" id="cMood" placeholder="분위기 (예: 장난꾸러기, 차분함)" size="22">
+          <button class="sec" onclick="addChar()">추가</button>
+        </div>
+      </details>
     </div>
-    <div class="mute" id="exportNote"></div>
+    <div class="card" id="dlgCard">
+      <h2>4. 대사 주인 정하기 <span class="pill" id="dlgCount"></span></h2>
+      <div class="mute">각 대사를 누가 말하는지 골라 주세요. 아직 소리를 만들기 전의 문장만 바꿀 수 있어요.</div>
+      <div id="dlgList"></div>
+    </div>
+    <div class="row"><button class="big" onclick="goStep(3)">다음: 소리 만들기 ▶</button></div>
+  </div>
+
+  <!-- ③ 소리 만들기 -->
+  <div id="s3" class="stp hide">
+    <div class="bubble">🔊 AI가 정한 목소리로 책을 읽어요. 컴퓨터 성능에 따라 시간이 걸려요. 중간에 멈췄다가 이어서 해도 돼요.</div>
+    <div class="card">
+      <h2>소리 만들기</h2>
+      <div class="mute" id="buildSummary"></div>
+      <div class="row" style="margin-top:12px"><button class="big" id="btnBuild" onclick="startBuild()">▶ 소리 만들기 시작</button><button class="danger hide" id="btnCancel" onclick="cancelJob()">멈추기</button><button class="sec hide" id="btnRequeue" onclick="requeue()">실패한 문장 다시 만들기</button></div>
+      <div id="jobBox" class="hide"><div class="bar"><i id="jobBar"></i></div><div class="mute" id="jobMsg"></div></div>
+      <div class="mute" id="asrNote" style="margin-top:8px"></div>
+      <details class="pro"><summary>🔧 전문가 설정</summary><div class="grid">
+        <label>소리 품질 단계 <b id="stepsVal">5</b><small>낮을수록 빠르고, 높을수록 부드러워요(2~12). 바꾸면 다음에 만드는 문장부터 적용돼요.</small><input type="range" id="steps" min="2" max="12" value="5" style="width:100%" oninput="$('stepsVal').textContent=this.value"></label>
+      </div></details>
+    </div>
+    <div class="row"><button class="big" onclick="goStep(4)">다음: 듣고 고치기 ▶</button></div>
+  </div>
+
+  <!-- ④ 듣고 고치기 -->
+  <div id="s4" class="stp hide">
+    <div class="bubble">🔍 <b>파형</b>(소리 모양)과 <b>글자</b>가 함께 움직여요. 문장을 누르면 그 부분이 재생되고, 이상한 곳은 글이나 목소리를 바꿔서 <b>그 문장만 다시</b> 만들 수 있어요.</div>
+    <div class="card">
+      <div class="row"><select id="chSel" onchange="loadTimeline(+this.value)"></select>
+        <button class="sec" id="btnPlay" onclick="togglePlay()">▶ 재생</button>
+        <span class="mute" id="clock">0:00 / 0:00</span><span class="grow"></span>
+        <label class="mute"><input type="checkbox" id="onlyBad" onchange="renderSents()"> 확인이 필요한 문장만</label></div>
+      <div class="legend" style="margin:8px 0"><span><b class="ok">●</b> 통과</span><span><b class="warn">●</b> 경고</span><span><b class="bad">●</b> 실패</span><span>파형을 누르면 그 위치로 이동</span></div>
+      <canvas id="wave"></canvas><audio id="au" preload="auto"></audio>
+    </div>
+    <div class="split">
+      <div class="card" style="margin:0"><div id="sents" style="max-height:520px;overflow:auto"></div><div class="mute" style="margin-top:8px">Shift+클릭으로 여러 문장을 한꺼번에 고를 수 있어요.</div></div>
+      <div class="card" style="margin:0" id="editor">
+        <h2>✏ 고치기 <span class="pill" id="selCount"></span></h2>
+        <div id="edEmpty" class="mute">왼쪽에서 문장을 눌러 주세요.</div>
+        <div id="edBox" class="hide">
+          <label class="mute">글 (고치면 이 문장만 새로 읽어요)</label>
+          <textarea id="edText"></textarea>
+          <div class="row" style="margin:8px 0"><div><div class="mute">누가 말해요?</div><select id="edSpeaker"></select></div>
+            <div><div class="mute">이 문장만 다른 목소리</div><select id="edVoice"></select></div></div>
+          <div class="row"><button id="btnRedo" onclick="doEdit()">🔁 다시 만들기</button><button class="sec" id="btnOk" onclick="doAccept()">👍 이대로 좋아요</button><button class="sec" id="btnListen" onclick="doListen()">👂 AI가 다시 들어보기</button></div>
+          <div id="diffBox" class="hide" style="margin-top:10px"><div class="mute">AI가 들은 말과 책 글 비교</div><div class="diff" id="diff" style="font-size:17px;line-height:1.8"></div><div class="mute" id="heard"></div></div>
+          <details class="pro"><summary>🔧 전문가 설정 (소리 다듬기)</summary><div class="grid">
+            <label>음량 <b id="gainVal">0</b> dB<small>소리를 키우거나 줄여요</small><input type="range" id="edGain" min="-12" max="12" step="1" value="0" style="width:100%" oninput="$('gainVal').textContent=this.value"></label>
+            <label>속도 <b id="spdVal">1.0</b>배<small>말 빠르기(ffmpeg 필요)</small><input type="range" id="edSpeed" min="0.7" max="1.4" step="0.05" value="1" style="width:100%" oninput="$('spdVal').textContent=(+this.value).toFixed(2)"></label>
+            <label>문장 뒤 쉬는 시간 (ms)<small>0~5000</small><input type="number" id="edPause" min="0" max="5000" step="50" style="width:100%"></label>
+            <label>목소리 시드<small>같은 글도 시드가 다르면 다르게 읽어요</small><input type="number" id="edSeed" placeholder="자동" style="width:100%"></label>
+            <label><input type="checkbox" id="edTrim"> 앞뒤 무음 잘라내기<small>문장 앞뒤의 조용한 부분을 줄여요</small></label>
+          </div><button class="sec small" onclick="doPolish()">다듬기만 적용 (다시 만들지 않음)</button></details>
+        </div>
+        <div class="mute" id="listenNote"></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px"><button class="big" onclick="goStep(5)">다음: 완성하기 ▶</button></div>
+  </div>
+
+  <!-- ⑤ 완성하기 -->
+  <div id="s5" class="stp hide">
+    <div class="bubble">🎉 모든 문장이 끝나면 하나의 <b>MP3</b> 파일로 이어 붙여요. 고친 부분도 자동으로 들어가요.</div>
+    <div class="card">
+      <h2>MP3 만들기</h2>
+      <div class="mute" id="finalSummary"></div>
+      <div class="row" style="margin-top:12px"><button class="big" id="btnMp3" onclick="startMp3()">🎵 MP3 만들기</button>
+        <a id="dlMp3" class="hide"><button class="sec big" type="button">⬇ MP3 내려받기</button></a></div>
+      <div id="jobBox5" class="hide"><div class="bar"><i id="jobBar5"></i></div><div class="mute" id="jobMsg5"></div></div>
+      <details class="pro"><summary>🔧 전문가 설정</summary><div class="grid">
+        <label>음질 (kbps)<small>높을수록 용량이 커요</small><select id="mp3Br"><option>64</option><option selected>128</option><option>192</option><option>256</option></select></label>
+        <label>목표 음량 (LUFS) <b id="lufsVal">-18</b><small>오디오북 보통 -18, 크게 -14</small><input type="range" id="mp3Lufs" min="-24" max="-12" value="-18" style="width:100%" oninput="$('lufsVal').textContent=this.value"></label>
+        <label><input type="checkbox" id="mp3Ch"> 챕터별 MP3도 함께 만들기<small>mp3 폴더에 저장돼요</small></label>
+      </div></details>
+    </div>
+    <div class="card"><h2>📖 챕터가 들어간 오디오북(M4B)</h2><div class="mute">오디오북 앱에서 챕터 이동이 되는 형식이에요.</div>
+      <div class="row" style="margin-top:10px"><button class="sec" id="btnM4b" onclick="startM4b()">M4B 만들기</button><a id="dlM4b" class="hide"><button class="sec" type="button">⬇ M4B 내려받기</button></a></div></div>
   </div>
 </section>
 </main>
 <div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
-let env=null,cur=null,pendingFile=null,lastJobState=null;
-function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),3500)}
-async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}
-  if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let env=null,cur=null,pendingFile=null,lastJobState=null,step=2,proj=null,chars=[],tl=null,sel=new Set(),lastSel=null,playId=null;
+const STEPS=['책 넣기','목소리 정하기','소리 만들기','듣고 고치기','완성하기'];
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),4200)}
+async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
+const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const P=()=>'/api/projects/'+encodeURIComponent(cur);
+const fmt=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 
+/* ---------- 환경/준비 ---------- */
 async function loadEnv(){
-  env=await api('/api/env');
-  $('ver').textContent='v'+env.version;
-  const ready=env.tts_ready&&env.ffmpeg;
-  $('setup').classList.toggle('hide',ready&&true);
-  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':
-    env.tts_supported?`<span class="bad">✘</span> 음성 모델이 없습니다 (약 ${env.models_total_mb}MB, 인터넷 필요) <button onclick="dlModels()" id="btnDl">내려받기</button>`:
-    '<span class="bad">✘</span> 이 빌드에는 음성 엔진이 없습니다';
-  $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 확인됨':
-    `<span class="bad">✘</span> <b>ffmpeg</b>가 필요합니다(오디오북 파일 생성, 약 180MB, 인터넷 필요) <button onclick="dlFfmpeg()">내려받기</button> <span class="mute">LGPL 빌드(BtbN)를 내려받아 사용합니다</span>`;
-  $('stAsr').innerHTML=env.asr?'<span class="ok">✔</span> 받아쓰기 검증기 있음(품질 자동 검증)':
-    '<span class="warn">△</span> 받아쓰기 검증기(transcribe-cli)가 없습니다 → 소리 신호 검사만 하고, 문장이 정확히 읽혔는지는 검증하지 않습니다';
-  $('asrNote').textContent=env.asr?'':'※ 받아쓰기 검증 없이 변환합니다. “통과”는 무음/잘림 같은 신호 검사만 통과했다는 뜻이므로 중요한 책은 직접 들어 보세요.';
+  env=await api('/api/env');$('ver').textContent='v'+env.version;
+  $('setup').classList.toggle('hide',env.tts_ready&&env.ffmpeg);
+  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':`<span class="bad">✘</span> 음성 모델이 없어요 (약 ${env.models_total_mb}MB, 인터넷 필요) <button class="small" onclick="dlModels()">내려받기</button>`;
+  $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 준비됨 (MP3·속도 변경에 필요)':`<span class="bad">✘</span> <b>ffmpeg</b>가 필요해요 (약 180MB) <button class="small" onclick="dlFfmpeg()">내려받기</button>`;
+  $('stAsr').innerHTML=env.asr?'<span class="ok">✔</span> AI 받아쓰기 검사기 있음 (읽은 소리를 글과 자동 비교)':'<span class="warn">△</span> AI 받아쓰기 검사기가 아직 없어요 → 소리 신호만 검사하고, 글과 같은지는 비교하지 못해요';
+  $('asrNote').textContent=env.asr?'':'※ 받아쓰기 비교 없이 만들어요. “통과”는 무음·끊김 같은 소리 신호 검사만 통과했다는 뜻이에요. 4단계에서 직접 들어 보세요.';
   $('voice').innerHTML=env.voices.map(v=>`<option value="${v.id}">${v.label} (${v.id})</option>`).join('');
   $('voice').value=localStorage.getItem('voice')||'F2';
+  $('edVoice').innerHTML='<option value="">(그대로)</option>'+env.voices.map(v=>`<option value="${v.id}">${v.label} (${v.id})</option>`).join('');
+  $('btnListen').disabled=!env.asr;
+  $('listenNote').textContent=env.asr?'':'👂 “AI가 다시 들어보기”는 받아쓰기 검사기가 있어야 해요.';
 }
 $('voice').addEventListener('change',e=>localStorage.setItem('voice',e.target.value));
 
+/* ---------- 홈 ---------- */
 function goHome(){cur=null;$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
-async function loadProjects(){
-  const {projects}=await api('/api/projects');
-  $('projList').innerHTML=projects.length?projects.map(p=>`<div class="proj" onclick="openProject(decodeURIComponent('${encodeURIComponent(p.name)}'))"><b class="grow">${esc(p.name)}</b>${p.exported?'<span class="pill ok">오디오북 완성</span>':''}<span>›</span></div>`).join(''):'아직 없습니다. 위에서 책 파일을 선택하세요.';
-}
+async function loadProjects(){const {projects}=await api('/api/projects');
+  $('projList').innerHTML=projects.length?projects.map(p=>`<div class="proj" onclick="openProject(decodeURIComponent('${encodeURIComponent(p.name)}'))"><b class="grow">${esc(p.name)}</b>${p.exported?'<span class="pill ok">완성</span>':''}<span>›</span></div>`).join(''):'아직 없어요. 위에서 책 파일을 골라 보세요!'}
 const drop=$('drop');
 ['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
 ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
-drop.addEventListener('drop',e=>pick(e.dataTransfer.files[0]));
-$('file').addEventListener('change',e=>pick(e.target.files[0]));
-function pick(f){if(!f)return;if(!/\.(txt|epub)$/i.test(f.name)){toast('.txt 또는 .epub 파일만 가능합니다');return}
+drop.addEventListener('drop',e=>pick(e.dataTransfer.files[0]));$('file').addEventListener('change',e=>pick(e.target.files[0]));
+function pick(f){if(!f)return;if(!/\.(txt|epub)$/i.test(f.name)){toast('.txt 또는 .epub 파일만 가능해요');return}
   pendingFile=f;$('newForm').classList.remove('hide');$('newName').value=f.name.replace(/\.(txt|epub)$/i,'').replace(/[^\p{L}\p{N} ._()-]/gu,'').slice(0,60);
-  drop.firstChild.textContent='선택됨: '+f.name+' ('+Math.round(f.size/1024)+'KB)'}
-async function createProject(){
-  if(!pendingFile)return;const name=$('newName').value.trim();if(!name){toast('책 이름을 입력하세요');return}
-  $('btnCreate').disabled=true;$('btnCreate').textContent='분석 중...';
+  drop.firstChild.textContent='📄 '+f.name+' ('+Math.round(f.size/1024)+'KB)'}
+async function createProject(){if(!pendingFile)return;const name=$('newName').value.trim();if(!name){toast('책 이름을 적어 주세요');return}
+  $('btnCreate').disabled=true;$('btnCreate').textContent='읽는 중...';
   try{const r=await api(`/api/projects?name=${encodeURIComponent(name)}&file=${encodeURIComponent(pendingFile.name)}`,{method:'POST',body:await pendingFile.arrayBuffer()});
-    toast(r.message);pendingFile=null;$('newForm').classList.add('hide');drop.firstChild.textContent='책 파일(.txt / .epub)을 여기에 끌어다 놓거나 클릭해서 선택하세요';
-    openProject(name)}
-  catch(e){toast(e.message)}finally{$('btnCreate').disabled=false;$('btnCreate').textContent='만들기'}
-}
-async function openProject(name){
-  cur=name;$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
-}
-async function refreshProject(){
-  if(!cur)return;const p=await api('/api/projects/'+encodeURIComponent(cur));
-  $('pName').textContent=p.name;const c=p.counts;const done=(c.Passed||0)+(c.Warning||0);
-  $('pSummary').textContent=`챕터 ${p.chapters}개 · 문장 구간 ${p.chunks}개 · 완료 ${done} · 대기 ${c.Pending||0} · 확인 필요 ${(c.NeedsManualFix||0)+(c.Warning||0)}`;
-  $('pStat').textContent=p.exported?'오디오북 완성':(done===p.chunks&&p.chunks?'변환 완료':'변환 전');
-  const rv=p.problems;$('reviewCard').classList.toggle('hide',!rv.length);$('revCount').textContent=rv.length;
-  $('revList').innerHTML=rv.map(x=>`<div class="chunk"><div><span class="pill ${x.status==='Warning'?'warn':'bad'}">${x.status==='Warning'?'경고':'실패'}</span> ${x.cer!=null?'오차 '+(x.cer*100).toFixed(1)+'%':''}</div><p>${esc(x.text)}</p>${x.has_audio?`<audio controls preload="none" src="/api/projects/${encodeURIComponent(cur)}/audio/${x.id}"></audio>`:''}</div>`).join('');
-  const dl=$('dlLink');dl.classList.toggle('hide',!p.exported);dl.href='/api/projects/'+encodeURIComponent(cur)+'/download';dl.download=cur+'.m4b';
-  $('exportNote').textContent=p.exported?'':'모든 구간이 통과/경고 상태여야 만들 수 있습니다.';
-}
-async function preview(){
-  $('btnPreview').disabled=true;$('btnPreview').textContent='만드는 중...';
-  try{const r=await fetch('/api/preview?voice='+$('voice').value);if(!r.ok)throw new Error((await r.json()).error);
-    const a=$('pv');a.src=URL.createObjectURL(await r.blob());a.play()}catch(e){toast(e.message)}
-  finally{$('btnPreview').disabled=false;$('btnPreview').textContent='▶ 미리듣기'}
-}
-async function startBuild(){try{await api(`/api/projects/${encodeURIComponent(cur)}/build?voice=${$('voice').value}`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
-async function startExport(){try{await api(`/api/projects/${encodeURIComponent(cur)}/export`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+    toast(r.message);pendingFile=null;$('newForm').classList.add('hide');drop.firstChild.textContent='📄 책 파일을 여기에 끌어다 놓거나 눌러서 고르세요';openProject(name)}
+  catch(e){toast(e.message)}finally{$('btnCreate').disabled=false;$('btnCreate').textContent='시작하기'}}
+
+/* ---------- 프로젝트/스텝 ---------- */
+async function openProject(name){cur=name;$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
+  const c=proj.counts;goStep((c.Passed||0)+(c.Warning||0)>0?4:2)}
+function goStep(n){step=n;[2,3,4,5].forEach(i=>$('s'+i).classList.toggle('hide',i!==n));renderStepper();
+  if(n===2){loadChars();loadDialogue()}if(n===3)renderBuildSummary();if(n===4)loadTimeline();if(n===5)renderFinal()}
+function renderStepper(){$('stepper').innerHTML=STEPS.map((s,i)=>{const n=i+1;const cls=n===step?'on':(n<step?'done':'');return `<div class="step ${cls}" onclick="${n===1?'goHome()':'goStep('+n+')'}"><span class="n">${n<step?'✓':n}</span>${s}</div>`}).join('')}
+async function refreshProject(){if(!cur)return;proj=await api(P());const c=proj.counts,done=(c.Passed||0)+(c.Warning||0);
+  $('pName').textContent=proj.name;$('pStat').textContent=proj.mp3?'MP3 완성':(done===proj.chunks&&proj.chunks?'소리 완성':'작업 중');
+  if(proj.settings){$('voice').value=proj.settings.voice;$('steps').value=proj.settings.steps;$('stepsVal').textContent=proj.settings.steps}
+  renderBuildSummary();renderFinal()}
+
+/* ---------- ② ---------- */
+async function loadChars(){const r=await api(P()+'/characters');chars=r.characters.filter(c=>!(c.id.startsWith('extra_')&&!c.lines));
+  const label=c=>c.id==='narrator'?'📖 해설(나레이터)':c.id==='__ambiguous__'?'💬 대사 (누가 말하는지 아직 몰라요)':esc(c.name);
+  $('charTable').innerHTML='<tr><th>누구</th><th>문장 수</th><th>성별/나이</th><th>목소리</th><th></th></tr>'+chars.filter(c=>!(c.id.startsWith('extra_')&&!c.lines)).map(c=>`<tr><td><b>${label(c)}</b><div class="mute">${esc(c.mood||'')}</div></td><td>${c.lines}</td><td>${c.id==='narrator'||c.id==='__ambiguous__'?'':({male:'남자',female:'여자',unknown:'?'}[c.gender]||'')+' / '+({child:'어린이',teen:'청소년',adult:'어른',senior:'노인'}[c.age]||'')}</td>
+   <td>${c.id==='narrator'?'<span class="mute">위의 해설 목소리</span>':`<select onchange="setCharVoice('${c.id}',this.value)"><option value="">(자동 배정)</option>${env.voices.map(v=>`<option value="${v.id}" ${c.voice===v.id?'selected':''}>${v.label} (${v.id})</option>`).join('')}</select>`}</td>
+   <td>${c.id==='narrator'?'':`<button class="sec small" onclick="preview('char','${c.id}')">▶</button>`}</td></tr>`).join('')}
+async function setCharVoice(id,v){const c=chars.find(x=>x.id===id);try{await post(P()+'/characters',{id,name:c.name,gender:c.gender,age:c.age,mood:c.mood,voice:v});toast('저장했어요');loadChars()}catch(e){toast(e.message)}}
+async function addChar(){const name=$('cName').value.trim();if(!name){toast('이름을 적어 주세요');return}
+  const g=$('cGender').value,voice=suggestVoice(g);
+  try{await post(P()+'/characters',{name,gender:g,age:$('cAge').value,mood:$('cMood').value,voice});$('cName').value='';$('cMood').value='';toast(name+' 추가! 추천 목소리: '+voice);await loadChars();loadDialogue()}catch(e){toast(e.message)}}
+function suggestVoice(g){const used=new Set(chars.map(c=>c.voice).concat([$('voice').value]));const pool=env.voices.map(v=>v.id).filter(v=>g==='female'?v[0]==='F':g==='male'?v[0]==='M':true);return pool.find(v=>!used.has(v))||pool[0]}
+async function doSplit(){$('btnSplit').disabled=true;$('btnSplit').textContent='나누는 중...';try{const r=await post(P()+'/split');$('splitInfo').textContent=`${r.chunks}개 문장으로 나눴어요`;await refreshProject();await loadChars();await loadDialogue()}catch(e){toast(e.message)}finally{$('btnSplit').disabled=false;$('btnSplit').textContent='✂ 대사 / 해설 나누기'}}
+async function loadDialogue(){const r=await api(P()+'/dialogue');$('dlgCard').classList.toggle('hide',!r.lines.length);$('dlgCount').textContent=r.total+'개';
+  const opts=sp=>chars.filter(c=>c.id!=='narrator').map(c=>`<option value="${c.id}" ${c.id===sp?'selected':''}>${c.id==='__ambiguous__'?'(아직 몰라요)':esc(c.name)}</option>`).join('');
+  $('dlgList').innerHTML=r.lines.map(l=>`<div class="row" style="padding:7px 0;border-top:1px solid var(--line)"><div class="grow">${esc(l.text)}</div><select ${l.has_audio?'disabled title="이미 소리를 만들었어요. 4단계에서 바꿔 주세요"':''} onchange="assignLine('${l.id}',this.value)">${opts(l.speaker)}</select></div>`).join('')+(r.total>r.lines.length?`<div class="mute">…나머지 ${r.total-r.lines.length}개는 4단계에서 바꿀 수 있어요</div>`:'')}
+async function assignLine(id,sp){try{await post(P()+'/assign',{ids:[id],speaker:sp});loadChars()}catch(e){toast(e.message);loadDialogue()}}
+async function preview(kind,id){const v=kind==='voice'?$('voice').value:(chars.find(c=>c.id===id).voice||suggestVoice('unknown'));
+  const b=kind==='voice'?$('btnPreview'):null;if(b){b.disabled=true;b.textContent='만드는 중...'}
+  try{const r=await fetch('/api/preview?voice='+v);if(!r.ok)throw new Error((await r.json()).error);const a=$('pv');a.src=URL.createObjectURL(await r.blob());a.play()}catch(e){toast(e.message)}
+  finally{if(b){b.disabled=false;b.textContent='▶ 들어보기'}}}
+
+/* ---------- ③ ---------- */
+function renderBuildSummary(){if(!proj)return;const c=proj.counts;const done=(c.Passed||0)+(c.Warning||0);
+  $('buildSummary').textContent=`문장 ${proj.chunks}개 · 만든 것 ${done} · 남은 것 ${c.Pending||0} · 확인 필요 ${c.NeedsManualFix||0}`;
+  $('btnRequeue').classList.toggle('hide',!(c.NeedsManualFix>0))}
+async function startBuild(){localStorage.setItem('voice',$('voice').value);try{await api(`${P()}/build?voice=${$('voice').value}&steps=${$('steps').value}`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function requeue(){try{const r=await post(P()+'/requeue');toast(r.requeued+'개 문장을 다시 만들 준비를 했어요');await refreshProject();startBuild()}catch(e){toast(e.message)}}
+
+/* ---------- ④ 파형 + 글자 ---------- */
+async function loadTimeline(ch){const r=await api(P()+'/timeline'+(ch!=null?'?chapter='+ch:''));tl=r;
+  $('chSel').innerHTML=r.chapters.map(c=>`<option value="${c.idx}" ${c.idx===r.chapter?'selected':''}>${esc(c.title)} (${c.chunks}문장)</option>`).join('');
+  const au=$('au');au.src=`${P()}/chapter/${r.chapter}?v=${Date.now()}`;sel=new Set();lastSel=null;renderSents();drawWave();showEditor();$('clock').textContent='0:00 / '+fmt(r.total_ms)}
+function renderSents(){if(!tl)return;const only=$('onlyBad').checked;
+  const nm=id=>{const c=chars.find(x=>x.id===id);return id==='narrator'?'해설':id==='__ambiguous__'?'대사':(c?c.name:id)};
+  $('sents').innerHTML=tl.items.filter(i=>!only||i.status==='Warning'||i.status==='NeedsManualFix').map(i=>`<div class="sent ${sel.has(i.id)?'sel':''} ${playId===i.id?'play':''}" id="se_${i.id}" onclick="pickSent(event,'${i.id}')"><span class="dot ${i.status}"></span><div class="t">${esc(i.text)}<div class="who">${nm(i.speaker)}${i.cer!=null?' · 글자 오차 '+(i.cer*100).toFixed(1)+'%':''}${i.has_audio?'':' · 아직 소리 없음'}</div></div></div>`).join('')||'<div class="mute">해당하는 문장이 없어요</div>'}
+function pickSent(ev,id){const ids=tl.items.map(i=>i.id);
+  if(ev.shiftKey&&lastSel){const a=ids.indexOf(lastSel),b=ids.indexOf(id);ids.slice(Math.min(a,b),Math.max(a,b)+1).forEach(x=>sel.add(x))}
+  else if(ev.ctrlKey||ev.metaKey){sel.has(id)?sel.delete(id):sel.add(id)}else{sel=new Set([id])}
+  lastSel=id;const it=tl.items.find(i=>i.id===id);if(it&&it.has_audio&&!ev.shiftKey){const au=$('au');au.currentTime=it.start_ms/1000;au.play().catch(()=>{})}
+  renderSents();drawWave();showEditor()}
+const stColor={Passed:'rgba(18,161,80,.35)',Warning:'rgba(224,138,0,.55)',NeedsManualFix:'rgba(217,45,32,.6)'};
+function drawWave(){const cv=$('wave');if(!tl)return;const dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
+  const T=Math.max(tl.total_ms,1);const x=ms=>ms/T*W;
+  tl.items.forEach(i=>{if(!i.has_audio)return;if(sel.has(i.id)){g.fillStyle='rgba(66,99,235,.18)';g.fillRect(x(i.start_ms),0,Math.max(2,x(i.end_ms)-x(i.start_ms)),H)}
+    g.fillStyle=stColor[i.status]||'rgba(150,150,150,.3)';g.fillRect(x(i.start_ms),H-6,Math.max(1,x(i.end_ms)-x(i.start_ms)),6);
+    g.fillStyle='rgba(0,0,0,.08)';g.fillRect(x(i.start_ms),0,1,H)});
+  const pk=tl.peaks,n=pk.length,mid=(H-6)/2;g.fillStyle='#4263eb';
+  for(let k=0;k<n;k++){const h=Math.max(1,pk[k]*mid*0.95);g.fillRect(k/n*W,mid-h,Math.max(1,W/n-0.3),h*2)}
+  const t=$('au').currentTime*1000;g.fillStyle='#d92d20';g.fillRect(x(t),0,2,H)}
+$('wave').addEventListener('click',e=>{if(!tl)return;const r=e.target.getBoundingClientRect(),ms=(e.clientX-r.left)/r.width*tl.total_ms;
+  const it=tl.items.find(i=>i.has_audio&&ms>=i.start_ms&&ms<=i.end_ms+i.pause_ms)||tl.items.filter(i=>i.has_audio).sort((a,b)=>Math.abs(a.start_ms-ms)-Math.abs(b.start_ms-ms))[0];
+  if(it){sel=new Set([it.id]);lastSel=it.id;$('au').currentTime=it.start_ms/1000;$('au').play().catch(()=>{});renderSents();drawWave();showEditor();const el=$('se_'+it.id);el&&el.scrollIntoView({block:'nearest'})}});
+function togglePlay(){const a=$('au');a.paused?a.play():a.pause()}
+const au=$('au');au.addEventListener('play',()=>$('btnPlay').textContent='⏸ 멈춤');au.addEventListener('pause',()=>$('btnPlay').textContent='▶ 재생');
+au.addEventListener('timeupdate',()=>{if(!tl)return;const ms=au.currentTime*1000;$('clock').textContent=fmt(ms)+' / '+fmt(tl.total_ms);
+  const it=tl.items.find(i=>i.has_audio&&ms>=i.start_ms&&ms<i.end_ms+i.pause_ms);const id=it?it.id:null;
+  if(id!==playId){const o=$('se_'+playId);o&&o.classList.remove('play');playId=id;const n=$('se_'+id);if(n){n.classList.add('play');if(!au.paused)n.scrollIntoView({block:'nearest'})}}drawWave()});
+window.addEventListener('resize',drawWave);
+function showEditor(){const ids=[...sel];$('selCount').textContent=ids.length?ids.length+'개 선택':'';$('edEmpty').classList.toggle('hide',ids.length>0);$('edBox').classList.toggle('hide',!ids.length);$('diffBox').classList.add('hide');if(!ids.length)return;
+  const it=tl.items.find(i=>i.id===ids[0]);$('edText').value=ids.length===1?it.text:'';$('edText').disabled=ids.length!==1;$('edText').placeholder=ids.length>1?'여러 문장을 고르면 글은 바꿀 수 없어요':'';
+  $('edPause').value=ids.length===1?it.pause_ms:'';$('edSpeaker').innerHTML='<option value="">(그대로)</option>'+chars.map(c=>`<option value="${c.id}">${c.id==='narrator'?'해설':c.id==='__ambiguous__'?'대사(모름)':esc(c.name)}</option>`).join('');$('edSpeaker').value='';$('edVoice').value='';
+  $('edGain').value=0;$('gainVal').textContent=0;$('edSpeed').value=1;$('spdVal').textContent='1.00';$('edTrim').checked=false;$('edSeed').value=''}
+function editSpec(polishOnly){const ids=[...sel];const it=tl.items.find(i=>i.id===ids[0]);const s={ids,gain_db:+$('edGain').value,speed:+$('edSpeed').value,trim:$('edTrim').checked};
+  if(!polishOnly){if(ids.length===1&&$('edText').value.trim()!==it.text)s.text=$('edText').value.trim();if($('edVoice').value)s.voice=$('edVoice').value;if($('edSpeaker').value)s.speaker=$('edSpeaker').value;if($('edSeed').value)s.seed=+$('edSeed').value}
+  if($('edPause').value!==''&&ids.length===1&&+$('edPause').value!==it.pause_ms)s.pause_ms=+$('edPause').value;return s}
+async function doEdit(){const s=editSpec(false);const changed=s.text!=null||s.voice||s.speaker||s.seed!=null;
+  if(!changed){s.seed=Math.floor(Math.random()*100000);toast('바꾼 게 없어서 다른 시드로 다시 읽어요')}
+  try{await post(P()+'/edit',s);lastJobState='running'}catch(e){toast(e.message)}}
+async function doPolish(){try{await post(P()+'/edit',editSpec(true));lastJobState='running'}catch(e){toast(e.message)}}
+async function doAccept(){try{const r=await post(P()+'/accept',{ids:[...sel]});toast(r.accepted?`${r.accepted}개를 통과로 바꿨어요`:'이미 통과한 문장이에요');await refreshProject();loadTimeline(tl.chapter)}catch(e){toast(e.message)}}
+async function doListen(){const id=[...sel][0];$('btnListen').disabled=true;$('btnListen').textContent='듣는 중...';
+  try{const r=await post(`${P()}/listen/${id}`);$('diffBox').classList.remove('hide');$('diff').innerHTML=r.ops.map(o=>o.op==='eq'?esc(o.text):`<span class="${o.op}">${esc(o.text)}</span>`).join('')||'(비교할 글자가 없어요)';
+    $('heard').innerHTML='AI가 들은 말: “'+esc(r.heard)+'”<br><span class="del">취소선</span> = 책에는 있는데 소리에서 빠졌거나 다르게 들림, <span class="ins">굵은 글씨</span> = 책에 없는데 들린 말'}
+  catch(e){toast(e.message)}finally{$('btnListen').disabled=!env.asr;$('btnListen').textContent='👂 AI가 다시 들어보기'}}
+
+/* ---------- ⑤ ---------- */
+function renderFinal(){if(!proj)return;const c=proj.counts,done=(c.Passed||0)+(c.Warning||0),left=proj.chunks-done;
+  $('finalSummary').innerHTML=left?`<span class="warn">아직 끝나지 않은 문장이 ${left}개 있어요.</span> 3·4단계에서 마무리해 주세요.`:`<span class="ok">모든 문장(${proj.chunks}개)이 준비됐어요!</span>`;
+  const m=$('dlMp3');m.classList.toggle('hide',!proj.mp3);m.href=P()+'/download?fmt=mp3';m.download=cur+'.mp3';
+  const b=$('dlM4b');b.classList.toggle('hide',!proj.exported);b.href=P()+'/download?fmt=m4b';b.download=cur+'.m4b'}
+async function startMp3(){try{await post(P()+'/export-mp3',{bitrate_kbps:+$('mp3Br').value,lufs:+$('mp3Lufs').value,per_chapter:$('mp3Ch').checked});lastJobState='running'}catch(e){toast(e.message)}}
+async function startM4b(){try{await api(P()+'/export',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+
+/* ---------- 공통 ---------- */
 async function dlModels(){try{await api('/api/models/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
 async function dlFfmpeg(){try{await api('/api/ffmpeg/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
 async function cancelJob(){await api('/api/job/cancel',{method:'POST'})}
 async function checkUpdate(){try{const u=await api('/api/update');if(u.available){$('updVer').textContent=u.version;$('updateBanner').classList.remove('hide')}}catch(e){}}
-async function installUpdate(){try{await api('/api/update/install',{method:'POST'});toast('내려받는 중... 완료되면 자동으로 설치됩니다')}catch(e){toast(e.message)}}
-
-async function poll(){
-  try{
-    const {job}=await api('/api/job');const running=job&&job.state==='running';
-    const isModel=job&&job.kind==='models';
-    $('dlBox').classList.toggle('hide',!(job&&isModel&&(running||job.state==='error')));
-    if(job&&isModel){$('dlBar').style.width=(job.total?100*job.completed/job.total:0)+'%';$('dlMsg').textContent=job.message+(running&&job.total?` (${job.completed}/${job.total}MB)`:'')}
-    const show=job&&!isModel&&job.kind!=='update'&&job.project===cur;
-    $('jobBox').classList.toggle('hide',!show);
-    if(show){$('jobBar').style.width=(job.total&&job.kind==='build'?100*job.completed/job.total:(running?15:100))+'%';
-      $('jobMsg').textContent=job.message+(job.kind==='build'&&job.total?` (${job.completed}/${job.total})`:'')}
-    $('btnCancel').classList.toggle('hide',!running);
-    ['btnBuild','btnExport','btnPreview'].forEach(i=>$(i)&&($(i).disabled=!!running));
-    if(lastJobState==='running'&&job&&job.state!=='running'){
-      if(job.state==='error')toast('오류: '+job.message);else if(job.message)toast(job.message);
-      await loadEnv();await refreshProject();
-    }
-    lastJobState=job?job.state:null;
-  }catch(e){}
-}
+async function installUpdate(){try{await api('/api/update/install',{method:'POST'});toast('내려받는 중... 끝나면 자동으로 설치돼요')}catch(e){toast(e.message)}}
+async function poll(){try{const {job}=await api('/api/job');const running=job&&job.state==='running';const isModel=job&&job.kind==='models';
+  $('dlBox').classList.toggle('hide',!(job&&isModel&&(running||job.state==='error')));
+  if(job&&isModel){$('dlBar').style.width=(job.total?100*job.completed/job.total:0)+'%';$('dlMsg').textContent=job.message+(running&&job.total?` (${job.completed}/${job.total}MB)`:'')}
+  const mine=job&&!isModel&&job.kind!=='update'&&job.project===cur;
+  const bar=(box,b,m,show)=>{$(box).classList.toggle('hide',!show);if(show){$(b).style.width=(job.total?100*job.completed/job.total:(running?15:100))+'%';$(m).textContent=job.message+(job.total?` (${job.completed}/${job.total})`:'')}};
+  bar('jobBox','jobBar','jobMsg',mine&&job.kind==='build');bar('jobBox5','jobBar5','jobMsg5',mine&&job.kind==='export');
+  $('btnCancel').classList.toggle('hide',!(running&&job.kind==='build'));
+  ['btnBuild','btnRequeue','btnRedo','btnMp3','btnM4b','btnSplit'].forEach(i=>$(i)&&($(i).disabled=!!running));
+  if(lastJobState==='running'&&job&&job.state!=='running'){
+    toast(job.state==='error'?'앗, 문제가 생겼어요: '+job.message:job.message);await loadEnv();await refreshProject();
+    if(job.kind==='edit'&&tl){const keep=[...sel];await loadTimeline(tl.chapter);sel=new Set(keep);renderSents();drawWave();showEditor()}}
+  lastJobState=job?job.state:null}catch(e){}}
 setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
 (async()=>{await loadEnv();await loadProjects();poll();checkUpdate()})();
 </script>

@@ -211,13 +211,14 @@ pub struct BuildStats {
 
 /// 합성 + 역검증 + 에스컬레이션 재시도(최대 3회, 이후 NeedsManualFix 격리 — 무한 루프 없음).
 /// 반환: (wav 샘플 24k, 최종 판정)
-async fn synth_and_verify(
+pub(crate) async fn synth_and_verify(
     row: &ChunkRow,
     engine: &dyn TtsEngine,
     verifier: &CascadeVerifier,
     anchors: &HashMap<String, Vec<f32>>,
     voices: &HashMap<String, String>,
     retries: &mut usize,
+    seed_base: u64,
 ) -> Result<(Vec<f32>, VerificationVerdict, u8)> {
     let mut last: (Vec<f32>, VerificationVerdict) = (vec![], VerificationVerdict::Fail { cer: None, speaker_sim: None, reason: "시도 없음".into() });
     for attempt in 0..MAX_RETRY_ATTEMPTS {
@@ -228,7 +229,7 @@ async fn synth_and_verify(
         for (pi, part) in parts.iter().enumerate() {
             let req = SynthRequest {
                 text: part.clone(), lang: row.lang.clone(), anchor_wav_path: None, anchor_transcript: None, preset_voice: voices.get(&row.speaker_id).cloned(),
-                emotion: emo, seed: 1000 + attempt as u64 * 17 + pi as u64, temperature: temp,
+                emotion: emo, seed: seed_base + attempt as u64 * 17 + pi as u64, temperature: temp,
             };
             // 엔진 오류(타임아웃/프로세스 실패)는 빌드를 중단하지 않고 해당 시도의 실패로 취급 → 재시도/격리 경로로
             let audio = match engine.synthesize(&req).await {
@@ -290,7 +291,7 @@ pub async fn run_build(
             st.cancelled = true;
             break;
         }
-        let (mut pcm, verdict, attempts) = synth_and_verify(row, engine, verifier, anchors, &voices, &mut st.retries).await?;
+        let (mut pcm, verdict, attempts) = synth_and_verify(row, engine, verifier, anchors, &voices, &mut st.retries, 1000).await?;
         apply_emotion_gain(&mut pcm, ab_parser::llm_analyzer::parse_emotion(&row.emotion));
         let wav_path = project.join("audio").join(format!("{}.wav", row.chunk_id));
         write_wav_f32(&wav_path, &pcm, INTERNAL_SR)?;

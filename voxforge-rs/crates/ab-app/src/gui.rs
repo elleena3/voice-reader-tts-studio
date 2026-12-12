@@ -61,7 +61,7 @@ struct Inner {
     job: Mutex<Option<Job>>,
     last_ping: Mutex<Option<Instant>>,
     #[cfg(feature = "onnx")]
-    engine: tokio::sync::Mutex<Option<Arc<ab_tts::supertonic::SupertonicEngine>>>,
+    engine: tokio::sync::Mutex<Option<(usize, Arc<ab_tts::supertonic::SupertonicEngine>)>>,
 }
 type App = Arc<Inner>;
 
@@ -212,15 +212,17 @@ async fn project_info(State(app): State<App>, AxPath(name): AxPath<String>) -> R
         }
     }
     let chars: Vec<String> = db.list_characters().await.map(|v| v.into_iter().map(|c| c.canonical_id).collect()).unwrap_or_default();
+    let settings = { let (v, st) = read_settings(&p); json!({"voice": v, "steps": st}) };
     Json(json!({
         "name": name, "chunks": rows.len(), "chapters": chapters.len(), "counts": counts,
-        "problems": problems, "characters": chars, "exported": p.join("book.m4b").exists(),
+        "problems": problems, "characters": chars, "exported": p.join("book.m4b").exists(), "mp3": p.join("book.mp3").exists(),
+        "settings": settings,
     })).into_response()
 }
 
 #[derive(Deserialize)]
 #[cfg_attr(not(feature = "onnx"), allow(dead_code))]
-struct BuildQ { voice: Option<String> }
+struct BuildQ { voice: Option<String>, steps: Option<usize> }
 
 async fn start_build(State(app): State<App>, AxPath(name): AxPath<String>, Query(q): Query<BuildQ>) -> Response {
     #[cfg(not(feature = "onnx"))]
@@ -232,9 +234,13 @@ async fn start_build(State(app): State<App>, AxPath(name): AxPath<String>, Query
         let voice = q.voice.unwrap_or_else(|| "F2".into());
         if !VOICES.iter().any(|(v, _)| *v == voice) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); }
         let cancel = match start_job(&app, "build", &name) { Ok(c) => c, Err(r) => return r };
+        let _ = crate::studio::release_ambiguous(&p, None).await;
+        let q_steps = q.steps.unwrap_or(5);
+        let _ = std::fs::write(p.join("settings.json"), json!({"voice": voice, "steps": q_steps.clamp(2, 12)}).to_string());
         let app2 = app.clone();
         tokio::spawn(async move {
-            let r = real_build(&app2, &p, &voice, cancel.clone()).await;
+            let steps = q_steps.clamp(2, 12);
+            let r = real_build(&app2, &p, &voice, steps, cancel.clone()).await;
             set_job(&app2, |j| match r {
                 Ok(st) if st.cancelled => { j.state = "cancelled".into(); j.message = "중지했습니다. 다시 시작하면 이어서 변환합니다.".into(); }
                 Ok(st) => { j.state = "done".into(); j.message = format!("완료: 통과 {} · 경고 {} · 수동 확인 필요 {}", st.passed, st.warned, st.needs_manual_fix); }
@@ -246,21 +252,34 @@ async fn start_build(State(app): State<App>, AxPath(name): AxPath<String>, Query
 }
 
 #[cfg(feature = "onnx")]
-async fn load_engine(app: &App) -> Result<Arc<ab_tts::supertonic::SupertonicEngine>> {
+async fn load_engine(app: &App, steps: usize) -> Result<Arc<ab_tts::supertonic::SupertonicEngine>> {
     let mut g = app.engine.lock().await;
-    if let Some(e) = g.as_ref() { return Ok(e.clone()); }
+    if let Some((st, e)) = g.as_ref() { if *st == steps { return Ok(e.clone()); } }
     let dir = app.models_dir.join("st3");
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let e = tokio::task::spawn_blocking(move || {
         ab_tts::supertonic::init_runtime(None)?;
-        ab_tts::supertonic::SupertonicEngine::load(&dir, threads, 5)
+        ab_tts::supertonic::SupertonicEngine::load(&dir, threads, steps)
     }).await??;
     let e = Arc::new(e);
-    *g = Some(e.clone());
+    *g = Some((steps, e.clone()));
     Ok(e)
 }
 
-/// 에코 ASR이 직전 합성 텍스트를 읽을 수 있도록 기록하는 래퍼(음성 인식기가 없을 때만 사용).
+/// 합성 엔진 + 검증기 한 벌. 받아쓰기 검증기가 없으면 "신호 검사만" 하는 검증기를 쓴다(화면에도 안내).
+#[cfg(feature = "onnx")]
+struct Rig { engine: Box<dyn ab_tts::TtsEngine>, verifier: ab_verifier::CascadeVerifier, voices: Vec<String> }
+
+#[cfg(feature = "onnx")]
+struct Shared(Arc<ab_tts::supertonic::SupertonicEngine>);
+#[cfg(feature = "onnx")]
+#[async_trait::async_trait]
+impl ab_tts::TtsEngine for Shared {
+    fn model_id(&self) -> &str { self.0.model_id() }
+    fn supports_cloning(&self) -> bool { false }
+    async fn synthesize(&self, r: &ab_tts::SynthRequest) -> Result<ab_tts::AudioBuffer> { self.0.synthesize(r).await }
+}
+/// 직전 합성 텍스트를 기록(에코 검증기용).
 #[cfg(feature = "onnx")]
 struct Recording { inner: Arc<ab_tts::supertonic::SupertonicEngine>, last: Arc<Mutex<String>> }
 #[cfg(feature = "onnx")]
@@ -275,42 +294,242 @@ impl ab_tts::TtsEngine for Recording {
 }
 
 #[cfg(feature = "onnx")]
-async fn real_build(app: &App, project: &Path, voice: &str, cancel: CancellationToken) -> Result<BuildStats> {
+async fn build_rig(app: &App, steps: usize) -> Result<Rig> {
+    let e = load_engine(app, steps).await?;
+    let voices = e.voices();
+    Ok(if let Some((bin, model)) = find_asr() {
+        let asr = ab_verifier::transcribe_cli::TranscribeCliAsr { bin, model, threads: 2 };
+        Rig { engine: Box::new(Shared(e)), verifier: ab_verifier::CascadeVerifier { tier1_nano: Box::new(asr), tier2_judge: None, speaker_embedder: None }, voices }
+    } else {
+        let last = Arc::new(Mutex::new(String::new()));
+        Rig { engine: Box::new(Recording { inner: e, last: last.clone() }), verifier: ab_verifier::CascadeVerifier { tier1_nano: Box::new(ab_verifier::MockEchoAsr::new(last)), tier2_judge: None, speaker_embedder: None }, voices }
+    })
+}
+
+#[cfg(feature = "onnx")]
+async fn real_build(app: &App, project: &Path, voice: &str, steps: usize, cancel: CancellationToken) -> Result<BuildStats> {
     set_job(app, |j| j.message = "음성 엔진을 불러오는 중...".into());
-    let engine = load_engine(app).await?;
-    assign_preset_voices(project, &engine.voices(), voice).await?;
+    let rig = build_rig(app, steps).await?;
+    assign_preset_voices(project, &rig.voices, voice).await?;
     let (tx, mut rx) = tokio::sync::mpsc::channel(256);
     let app2 = app.clone();
     let progress = tokio::spawn(async move {
         while let Some(ev) = rx.recv().await {
-            match ev {
-                PipelineEvent::ChunkProgress { completed, total, .. } => set_job(&app2, |j| { j.completed = completed; j.total = total; j.message = "변환 중...".into(); }),
-                PipelineEvent::StageSwitched { .. } => set_job(&app2, |j| j.message = "변환 중...".into()),
-                _ => {}
+            if let PipelineEvent::ChunkProgress { completed, total, .. } = ev {
+                set_job(&app2, |j| { j.completed = completed; j.total = total; j.message = "소리 만드는 중...".into(); });
             }
         }
     });
-    let st = if let Some((bin, model)) = find_asr() {
-        let asr = ab_verifier::transcribe_cli::TranscribeCliAsr { bin, model, threads: 2 };
-        let verifier = ab_verifier::CascadeVerifier { tier1_nano: Box::new(asr), tier2_judge: None, speaker_embedder: None };
-        struct Shared(Arc<ab_tts::supertonic::SupertonicEngine>);
-        #[async_trait::async_trait]
-        impl ab_tts::TtsEngine for Shared {
-            fn model_id(&self) -> &str { self.0.model_id() }
-            fn supports_cloning(&self) -> bool { false }
-            async fn synthesize(&self, r: &ab_tts::SynthRequest) -> Result<ab_tts::AudioBuffer> { self.0.synthesize(r).await }
-        }
-        run_build(project, &Shared(engine), &verifier, &HashMap::new(), tx, cancel).await?
-    } else {
-        // 음성 인식기(transcribe-cli)가 없으면 받아쓰기 검증을 할 수 없다. 합성 텍스트를 그대로 되돌려
-        // 받아쓰기 단계만 통과시키므로 "통과"는 무음/잘림 등 신호 검사만 통과했다는 뜻이다.
-        let last = Arc::new(Mutex::new(String::new()));
-        let rec = Recording { inner: engine, last: last.clone() };
-        let verifier = ab_verifier::CascadeVerifier { tier1_nano: Box::new(ab_verifier::MockEchoAsr::new(last)), tier2_judge: None, speaker_embedder: None };
-        run_build(project, &rec, &verifier, &HashMap::new(), tx, cancel).await?
-    };
+    let st = run_build(project, rig.engine.as_ref(), &rig.verifier, &HashMap::new(), tx, cancel).await?;
     let _ = progress.await;
     Ok(st)
+}
+
+
+// ---------------------------------------------------------------- 2단계: 등장인물/목소리
+async fn simple_split(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    if app.job.lock().unwrap().as_ref().is_some_and(|j| j.state == "running") { return err(StatusCode::CONFLICT, "다른 작업이 진행 중입니다"); }
+    match crate::analyze::run_analyze(&p, None, MathVerbosity::Natural, |_| {}).await {
+        Ok(st) => Json(json!({"ok": true, "chunks": st.chunks})).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+fn char_json(c: &ab_core::models::CharacterProfile) -> Value {
+    json!({"id": c.canonical_id, "name": c.display_name, "gender": c.gender, "age": c.age_band, "mood": c.voice_prompt, "voice": c.preset_fallback, "role": format!("{:?}", c.role_type)})
+}
+
+async fn list_characters(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let mut lines: HashMap<String, usize> = HashMap::new();
+    for r in &rows { *lines.entry(r.speaker_id.clone()).or_default() += 1; }
+    let chars = db.list_characters().await.unwrap_or_default();
+    let out: Vec<Value> = chars.iter().map(|c| { let mut j = char_json(c); j["lines"] = json!(lines.get(&c.canonical_id).copied().unwrap_or(0)); j }).collect();
+    Json(json!({"characters": out})).into_response()
+}
+
+#[derive(Deserialize)]
+struct CharIn { id: Option<String>, name: String, gender: String, age: String, mood: String, voice: String }
+
+async fn save_character(State(app): State<App>, AxPath(name): AxPath<String>, Json(c): Json<CharIn>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let nm = c.name.trim().to_string();
+    if nm.is_empty() || nm.chars().count() > 30 { return err(StatusCode::BAD_REQUEST, "이름을 1~30자로 적어 주세요"); }
+    if !c.voice.is_empty() && !VOICES.iter().any(|(v, _)| *v == c.voice) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); }
+    let existing = db.list_characters().await.unwrap_or_default();
+    let id = match &c.id {
+        Some(id) if existing.iter().any(|e| &e.canonical_id == id) => id.clone(),
+        _ => {
+            let slug: String = nm.chars().filter(|ch| ch.is_alphanumeric()).collect();
+            let mut id = format!("char_{slug}");
+            let mut n = 2;
+            while existing.iter().any(|e| e.canonical_id == id) { id = format!("char_{slug}{n}"); n += 1; }
+            id
+        }
+    };
+    let mut prof = existing.iter().find(|e| e.canonical_id == id).cloned().unwrap_or_else(|| ab_core::models::CharacterProfile {
+        canonical_id: id.clone(), display_name: nm.clone(), aliases: vec![nm.clone()], role_type: ab_core::models::RoleType::Main,
+        gender: "unknown".into(), age_band: String::new(), voice_prompt: String::new(), anchor_wav_path: String::new(), anchor_transcript: String::new(),
+        anchor_embedding: None, intense_anchor_path: None, soft_anchor_path: None, preset_fallback: None, fixed_seed: nm.bytes().fold(7u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)),
+    });
+    if prof.canonical_id != ab_core::db::NARRATOR_ID && prof.canonical_id != ab_core::db::AMBIGUOUS_ID { prof.display_name = nm.clone(); if !prof.aliases.contains(&nm) { prof.aliases.push(nm); } }
+    prof.gender = c.gender; prof.age_band = c.age; prof.voice_prompt = c.mood;
+    prof.preset_fallback = if c.voice.is_empty() { None } else { Some(c.voice) };
+    match db.upsert_character(prof.clone()).await {
+        Ok(()) => Json(json!({"ok": true, "character": char_json(&prof)})).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+// ---------------------------------------------------------------- 4단계: 파형 + 글자
+#[derive(Deserialize)]
+struct ChapterQ { chapter: Option<u32> }
+
+async fn timeline(State(app): State<App>, AxPath(name): AxPath<String>, Query(q): Query<ChapterQ>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let chapters = crate::studio::group_by_chapter(&rows);
+    let titles: Vec<String> = std::fs::read_to_string(p.join("chapters.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let list: Vec<Value> = chapters.iter().map(|(i, r)| json!({"idx": i, "title": titles.get(*i as usize).cloned().unwrap_or_else(|| format!("{}장", i + 1)), "chunks": r.len()})).collect();
+    let idx = q.chapter.unwrap_or_else(|| chapters.keys().next().copied().unwrap_or(0));
+    let Some(crows) = chapters.get(&idx) else { return Json(json!({"chapters": list, "items": [], "peaks": [], "total_ms": 0, "chapter": idx})).into_response() };
+    match crate::studio::build_chapter(crows, idx) {
+        Ok((pcm, items)) => Json(json!({"chapters": list, "chapter": idx, "items": items, "peaks": crate::studio::peaks(&pcm, 1600), "total_ms": pcm.len() as u64 * 1000 / ab_audio::INTERNAL_SR as u64})).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn chapter_wav(State(app): State<App>, AxPath((name, idx)): AxPath<(String, u32)>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let chapters = crate::studio::group_by_chapter(&rows);
+    let Some(crows) = chapters.get(&idx) else { return err(StatusCode::NOT_FOUND, "없는 챕터") };
+    match crate::studio::build_chapter(crows, idx).and_then(|(pcm, _)| crate::studio::wav16_bytes(&pcm, ab_audio::INTERNAL_SR)) {
+        Ok(b) => ([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn listen(State(app): State<App>, AxPath((name, id)): AxPath<(String, String)>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let Some((bin, model)) = find_asr() else {
+        return err(StatusCode::PRECONDITION_FAILED, "받아쓰기 엔진(transcribe-cli)이 이 PC에 없어서 ‘다시 들어보기’를 할 수 없습니다");
+    };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let Some(row) = rows.iter().find(|r| r.chunk_id == id) else { return err(StatusCode::NOT_FOUND, "없는 문장") };
+    let asr = ab_verifier::transcribe_cli::TranscribeCliAsr { bin, model, threads: 2 };
+    match crate::studio::listen_chunk(&asr, row).await {
+        Ok((heard, ops)) => Json(json!({"expected": row.verify_ref_text, "heard": heard, "ops": ops})).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn start_edit(State(app): State<App>, AxPath(name): AxPath<String>, Json(spec): Json<crate::studio::EditSpec>) -> Response {
+    #[cfg(not(feature = "onnx"))]
+    { let _ = (&app, &name, &spec); err(StatusCode::NOT_IMPLEMENTED, "이 빌드에는 음성 합성 엔진이 포함되어 있지 않습니다") }
+    #[cfg(feature = "onnx")]
+    {
+        let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+        if !st3_missing(&app.models_dir).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
+        if let Some(v) = &spec.voice { if !VOICES.iter().any(|(x, _)| x == v) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); } }
+        let needs_ffmpeg = spec.speed != 1.0;
+        if needs_ffmpeg && !tokio::task::spawn_blocking(find_ffmpeg).await.unwrap_or(false) { return err(StatusCode::PRECONDITION_FAILED, "속도 바꾸기에는 ffmpeg가 필요합니다"); }
+        let cancel = match start_job(&app, "edit", &name) { Ok(c) => c, Err(r) => return r };
+        let app2 = app.clone();
+        tokio::spawn(async move {
+            let _ = cancel;
+            let r: Result<Vec<crate::studio::EditResult>> = async {
+                let (voice, steps) = read_settings(&p);
+                set_job(&app2, |j| j.message = "음성 엔진을 불러오는 중...".into());
+                let rig = build_rig(&app2, steps).await?;
+                let map = assign_preset_voices(&p, &rig.voices, &voice).await?;
+                let a3 = app2.clone();
+                crate::studio::apply_edit(&p, rig.engine.as_ref(), &rig.verifier, &map, &spec, move |d, t| set_job(&a3, |j| { j.completed = d; j.total = t; j.message = "고친 부분 다시 만드는 중...".into(); })).await
+            }.await;
+            set_job(&app2, |j| match r {
+                Ok(res) => {
+                    let bad = res.iter().filter(|x| x.status == "NeedsManualFix").count();
+                    j.state = "done".into();
+                    j.message = if bad > 0 { format!("{}곳을 고쳤지만 {}곳은 아직 원문과 다르게 들립니다. 글이나 목소리를 바꿔 보세요", res.len(), bad) } else { format!("{}곳을 고쳤습니다", res.len()) };
+                }
+                Err(e) => { j.state = "error".into(); j.message = format!("{e:#}"); }
+            });
+        });
+        Json(json!({"ok": true})).into_response()
+    }
+}
+
+#[derive(Deserialize)]
+struct IdsIn { ids: Vec<String> }
+
+async fn assign(State(app): State<App>, AxPath(name): AxPath<String>, Json(i): Json<AssignIn>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let chars = db.list_characters().await.unwrap_or_default();
+    if !chars.iter().any(|c| c.canonical_id == i.speaker) { return err(StatusCode::BAD_REQUEST, "없는 등장인물입니다"); }
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let mut n = 0;
+    for id in &i.ids {
+        let Some(r) = rows.iter().find(|r| &r.chunk_id == id) else { continue };
+        if r.wav_path.is_some() { return err(StatusCode::CONFLICT, "이미 소리를 만든 문장은 4단계(듣고 고치기)에서 바꿔 주세요"); }
+        if db.edit_chunk(id.clone(), ab_core::db::ChunkEdit { speaker_id: Some(i.speaker.clone()), ..Default::default() }).await.is_ok() { n += 1; }
+    }
+    let _ = crate::studio::release_ambiguous(&p, Some(&i.ids)).await;
+    Json(json!({"ok": true, "changed": n})).into_response()
+}
+
+#[derive(Deserialize)]
+struct AssignIn { ids: Vec<String>, speaker: String }
+
+async fn dialogue_lines(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let db = match DbHandle::open(&db_path(&p)) { Ok(d) => d, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()) };
+    let rows = db.list_chunks(vec![]).await.unwrap_or_default();
+    let lines: Vec<Value> = rows.iter().filter(|r| r.speaker_id != ab_core::db::NARRATOR_ID).take(300)
+        .map(|r| json!({"id": r.chunk_id, "text": r.display_text, "speaker": r.speaker_id, "has_audio": r.wav_path.is_some()})).collect();
+    let total = rows.iter().filter(|r| r.speaker_id != ab_core::db::NARRATOR_ID).count();
+    Json(json!({"lines": lines, "total": total})).into_response()
+}
+
+async fn accept(State(app): State<App>, AxPath(name): AxPath<String>, Json(i): Json<IdsIn>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    match crate::studio::accept_chunks(&p, &i.ids).await { Ok(n) => Json(json!({"ok": true, "accepted": n})).into_response(), Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")) }
+}
+
+async fn requeue(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    match crate::studio::requeue_failed(&p).await { Ok(n) => Json(json!({"ok": true, "requeued": n})).into_response(), Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")) }
+}
+
+async fn start_mp3(State(app): State<App>, AxPath(name): AxPath<String>, Json(o): Json<crate::studio::Mp3Opts>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    if !tokio::task::spawn_blocking(find_ffmpeg).await.unwrap_or(false) {
+        return err(StatusCode::PRECONDITION_FAILED, "ffmpeg가 필요합니다. 첫 화면의 준비 단계에서 내려받으세요");
+    }
+    let cancel = match start_job(&app, "export", &name) { Ok(c) => c, Err(r) => return r };
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        let _ = cancel;
+        set_job(&app2, |j| j.message = "MP3로 합치는 중...".into());
+        let r = crate::studio::export_mp3(&p, &name, &o).await;
+        set_job(&app2, |j| match r {
+            Ok(v) => { j.state = "done".into(); j.message = "MP3가 완성되었습니다!".into(); j.output = v.first().map(|x| x.display().to_string()); }
+            Err(e) => { j.state = "error".into(); j.message = format!("{e:#}"); }
+        });
+    });
+    Json(json!({"ok": true})).into_response()
+}
+
+fn read_settings(project: &Path) -> (String, usize) {
+    let v: Value = std::fs::read_to_string(project.join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
+    (v["voice"].as_str().unwrap_or("F2").to_string(), v["steps"].as_u64().unwrap_or(5) as usize)
 }
 
 async fn start_export(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
@@ -362,14 +581,18 @@ async fn chunk_audio(State(app): State<App>, AxPath((name, chunk)): AxPath<(Stri
     }
 }
 
-async fn download(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
+#[derive(Deserialize)]
+struct FmtQ { fmt: Option<String> }
+
+async fn download(State(app): State<App>, AxPath(name): AxPath<String>, Query(q): Query<FmtQ>) -> Response {
     let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
-    match std::fs::read(p.join("book.m4b")) {
+    let fmt = if q.fmt.as_deref() == Some("mp3") { "mp3" } else { "m4b" };
+    match std::fs::read(p.join(format!("book.{fmt}"))) {
         Ok(b) => {
             let mut h = HeaderMap::new();
-            h.insert(header::CONTENT_TYPE, "audio/mp4".parse().unwrap());
+            h.insert(header::CONTENT_TYPE, if fmt == "mp3" { "audio/mpeg" } else { "audio/mp4" }.parse().unwrap());
             let fname: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-            h.insert(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{fname}.m4b\"; filename*=UTF-8''{}", pct(&format!("{name}.m4b"))).parse().unwrap());
+            h.insert(header::CONTENT_DISPOSITION, format!("attachment; filename=\"{fname}.{fmt}\"; filename*=UTF-8''{}", pct(&format!("{name}.{fmt}"))).parse().unwrap());
             (h, b).into_response()
         }
         Err(_) => err(StatusCode::NOT_FOUND, "아직 오디오북을 만들지 않았습니다"),
@@ -392,7 +615,7 @@ async fn preview(State(app): State<App>, Query(q): Query<PreviewQ>) -> Response 
         use ab_tts::TtsEngine;
         if !VOICES.iter().any(|(v, _)| *v == q.voice) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); }
         if !st3_missing(&app.models_dir).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
-        let engine = match load_engine(&app).await { Ok(e) => e, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")) };
+        let engine = match load_engine(&app, 5).await { Ok(e) => e, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")) };
         let req = ab_tts::SynthRequest { text: "안녕하세요. 이 목소리로 책을 읽어 드릴게요.".into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some(q.voice), emotion: ab_core::models::EmotionTag::Neutral, seed: 7, temperature: 0.7 };
         match engine.synthesize(&req).await {
             Ok(buf) => {
@@ -604,6 +827,17 @@ fn router(app: App) -> Router {
         .route("/api/projects/:name/export", post(start_export))
         .route("/api/projects/:name/audio/:chunk", get(chunk_audio))
         .route("/api/projects/:name/download", get(download))
+        .route("/api/projects/:name/split", post(simple_split))
+        .route("/api/projects/:name/characters", get(list_characters).post(save_character))
+        .route("/api/projects/:name/timeline", get(timeline))
+        .route("/api/projects/:name/chapter/:idx", get(chapter_wav))
+        .route("/api/projects/:name/listen/:id", post(listen))
+        .route("/api/projects/:name/edit", post(start_edit))
+        .route("/api/projects/:name/accept", post(accept))
+        .route("/api/projects/:name/assign", post(assign))
+        .route("/api/projects/:name/dialogue", get(dialogue_lines))
+        .route("/api/projects/:name/requeue", post(requeue))
+        .route("/api/projects/:name/export-mp3", post(start_mp3))
         .route("/api/job", get(job_status))
         .route("/api/job/cancel", post(cancel_job))
         .route("/api/preview", get(preview))

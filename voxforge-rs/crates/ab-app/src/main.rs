@@ -252,7 +252,7 @@ async fn main() -> Result<()> {
                 let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
                 ab_app::llm_client::LlmServer::spawn(&bin, &gguf, port, n_ctx, threads.unwrap_or_else(|| cores.saturating_sub(2).max(2)))?
             };
-            let st = ab_app::analyze::run_analyze(&project_dir, &llm, MathVerbosity::Natural, |m| eprintln!("{m}")).await?;
+            let st = ab_app::analyze::run_analyze(&project_dir, Some(&llm), MathVerbosity::Natural, |m| eprintln!("{m}")).await?;
             println!("{st:?}");
         }
         Cmd::ImportScript { project_dir, json, chapter } => {

@@ -6,3 +6,4 @@ pub mod anchors;
 pub mod images;
 pub mod update;
 pub mod gui;
+pub mod studio;

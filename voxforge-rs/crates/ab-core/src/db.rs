@@ -49,6 +49,10 @@ impl DbHandle {
         self.run(move |db| db.delete_chapter_chunks(chapter_idx)).await
     }
 
+    pub async fn edit_chunk(&self, chunk_id: String, e: ChunkEdit) -> Result<()> {
+        self.run(move |db| db.edit_chunk(&chunk_id, &e)).await
+    }
+
     pub async fn upsert_chunk(&self, c: ScriptChunk) -> Result<()> {
         self.run(move |db| db.upsert_chunk(&c)).await
     }
@@ -112,6 +116,17 @@ impl DbHandle {
     pub async fn chapter_cache(&self, idx: u32) -> Result<Option<(String, String, u64)>> {
         self.run(move |db| db.chapter_cache(idx)).await
     }
+}
+
+/// 편집기에서 바꿀 수 있는 필드(None = 유지).
+#[derive(Debug, Clone, Default)]
+pub struct ChunkEdit {
+    pub display_text: Option<String>,
+    pub tts_input_text: Option<String>,
+    pub verify_ref_text: Option<String>,
+    pub content_hash: Option<String>,
+    pub pause_after_ms: Option<u32>,
+    pub speaker_id: Option<String>,
 }
 
 /// 파이프라인/검수용 읽기 전용 행(원시 SQL을 비동기 스레드에서 직접 열지 않도록 DbHandle이 제공).
@@ -356,6 +371,19 @@ impl ProjectDb {
              wav_path=COALESCE(?6, wav_path), word_timestamps_json=COALESCE(?7, word_timestamps_json)
              WHERE chunk_id=?1",
             params![chunk_id, status.as_str(), retry_count as i64, cer, sim, wav_path, timestamps_json],
+        )?;
+        anyhow::ensure!(n == 1, "존재하지 않는 chunk_id: {chunk_id}");
+        Ok(())
+    }
+
+    /// 편집기용: 지정한 필드만 바꾼다(없는 필드는 유지). 텍스트가 바뀌면 호출 측이 content_hash도 함께 넘겨야 한다.
+    pub fn edit_chunk(&self, chunk_id: &str, e: &ChunkEdit) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE chunks SET display_text=COALESCE(?2, display_text), tts_input_text=COALESCE(?3, tts_input_text),
+             verify_ref_text=COALESCE(?4, verify_ref_text), content_hash=COALESCE(?5, content_hash),
+             pause_after_ms=COALESCE(?6, pause_after_ms), speaker_id=COALESCE(?7, speaker_id)
+             WHERE chunk_id=?1",
+            params![chunk_id, e.display_text, e.tts_input_text, e.verify_ref_text, e.content_hash, e.pause_after_ms, e.speaker_id],
         )?;
         anyhow::ensure!(n == 1, "존재하지 않는 chunk_id: {chunk_id}");
         Ok(())
