@@ -19,6 +19,16 @@ CPU 전용·RAM 24GB 이하 환경에서 한국어 도서를 다화자 오디오
 `models/`(gitignore): `wespeaker.onnx`, `cohere-nano-q4.gguf`, `qwen35-4b-q4.gguf`(선택), `st3/`(Supertone/supertonic-3의 `onnx/*`, `voice_styles/*`).
 외부 바이너리: `libonnxruntime.so`(PyPI `onnxruntime` 휠 안), `transcribe-cli`([transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) 소스 빌드), `llama-server`(llama.cpp, 선택).
 
+## 설치 (Windows)
+GitHub Releases에서 `voxforge-setup-<버전>.exe`를 받아 실행합니다(사용자 단위 설치, 관리자 권한 불필요).
+시작 메뉴의 "VoxForge 명령 프롬프트"에서 `voxforge --help`. ONNX Runtime DLL은 설치 파일에 포함됩니다.
+모델 파일, ffmpeg, `transcribe-cli`/`llama-server`/`qwen-tts`(Windows용 빌드)는 포함되지 않습니다.
+설치 파일은 코드 서명이 없어 SmartScreen 경고가 뜰 수 있습니다.
+
+**자동 업데이트:** 실행 시 하루 1회 새 버전을 조회해 알리고, 터미널이면 바로 설치할지 묻습니다. 수동: `voxforge update [--check] [-y]`.
+내려받은 설치 파일은 릴리스의 `.sha256`과 대조해 불일치하면 삭제·중단합니다. 알림 끄기: `VOXFORGE_NO_UPDATE_CHECK=1`.
+릴리스 발행: `voxforge-vX.Y.Z` 태그 푸시 → `.github/workflows/voxforge-release.yml`이 빌드·업로드. 로컬 빌드: `scripts/build_windows_installer.sh`.
+
 ## 사용
 ```bash
 cargo test --workspace            # ffmpeg/ffprobe 필요. 모델 불필요(MOCK 포함)

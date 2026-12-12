@@ -1,0 +1,35 @@
+name: voxforge-release
+# 태그 `voxforge-vX.Y.Z` 를 푸시하면 Windows 설치 파일을 빌드해 GitHub Release로 올린다.
+# 앱의 `voxforge update` 는 이 릴리스(설치 파일 + .sha256)를 조회해 내려받는다.
+on:
+  push:
+    tags: ['voxforge-v*']
+permissions:
+  contents: write
+jobs:
+  windows-installer:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voxforge-rs
+    steps:
+      - uses: actions/checkout@v4
+      - name: 태그와 Cargo 버전 일치 확인
+        run: |
+          V="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          [ "voxforge-v$V" = "${GITHUB_REF_NAME}" ] || { echo "태그 ${GITHUB_REF_NAME} != Cargo 버전 $V"; exit 1; }
+      - name: 도구 설치
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 nsis python3-pip
+          rustup target add x86_64-pc-windows-gnu
+      - name: 테스트
+        run: cargo test --workspace --locked
+      - name: 설치 파일 빌드
+        run: scripts/build_windows_installer.sh dist
+      - name: 릴리스 업로드
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/voxforge-setup-*.exe dist/voxforge-setup-*.exe.sha256 \
+            --title "VoxForge ${GITHUB_REF_NAME#voxforge-v}" --generate-notes

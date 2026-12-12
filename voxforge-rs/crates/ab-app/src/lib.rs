@@ -4,3 +4,4 @@ pub mod llm_client;
 pub mod analyze;
 pub mod anchors;
 pub mod images;
+pub mod update;

@@ -117,6 +117,15 @@ enum Cmd {
     Review { project_dir: PathBuf },
     /// 2-Pass loudnorm 챕터 캐시 + -c copy M4B + SRT/LRC
     Export { project_dir: PathBuf },
+    /// 새 버전 확인 및 설치(GitHub Releases). 설치 파일은 SHA-256 검증 후 실행
+    Update {
+        /// 확인만 하고 설치하지 않음
+        #[arg(long)]
+        check: bool,
+        /// 확인 질문 없이 바로 설치
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// 모델 비교 벤치마크 (실제 TTS/ASR 모델 필요)
     Bench {
         #[arg(long)]
@@ -149,11 +158,73 @@ async fn drain_to_stderr(mut rx: tokio::sync::mpsc::Receiver<PipelineEvent>) {
     }
 }
 
+/// 하루 1회, 짧은 타임아웃으로 새 버전을 조회해 알리고, 대화형 터미널이면 바로 설치할지 묻는다.
+async fn startup_update_notice() {
+    use std::io::IsTerminal;
+    if !ab_app::update::due_for_check() { return; }
+    let found = tokio::task::spawn_blocking(|| ab_app::update::check(4)).await;
+    if let Ok(Ok(Some(rel))) = found {
+        eprintln!("🔔 새 버전 {} 이(가) 있습니다 (현재 {}).", rel.version, ab_app::update::CURRENT);
+        if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+            eprint!("지금 내려받아 설치할까요? [y/N] ");
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).is_ok() && line.trim().eq_ignore_ascii_case("y") {
+                if let Err(e) = install_release(&rel).await { eprintln!("업데이트 실패: {e:#}"); }
+                return;
+            }
+        }
+        eprintln!("   `voxforge update` 로 설치하세요. (알림 끄기: VOXFORGE_NO_UPDATE_CHECK=1)");
+    }
+}
+
+async fn install_release(rel: &ab_app::update::Release) -> Result<()> {
+    eprintln!("내려받는 중: {} ...", rel.installer_name);
+    let rel2 = rel.clone();
+    let path = tokio::task::spawn_blocking(move || ab_app::update::download_verified(&rel2)).await??;
+    eprintln!("SHA-256 검증 완료. 설치 프로그램을 실행합니다.");
+    ab_app::update::launch_installer(&path)?;
+    eprintln!("설치가 끝날 때까지 이 프로그램을 종료합니다. 잠시 후 다시 실행하세요.");
+    std::process::exit(0);
+}
+
+async fn run_update(check_only: bool, yes: bool) -> Result<()> {
+    let found = tokio::task::spawn_blocking(|| ab_app::update::check(15)).await??;
+    let Some(rel) = found else {
+        println!("최신 버전입니다 ({}).", ab_app::update::CURRENT);
+        return Ok(());
+    };
+    println!("새 버전 {} (현재 {})\n{}", rel.version, ab_app::update::CURRENT, rel.notes.trim());
+    if check_only { return Ok(()); }
+    if !yes {
+        eprint!("설치할까요? [y/N] ");
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        if !line.trim().eq_ignore_ascii_case("y") { println!("취소했습니다."); return Ok(()); }
+    }
+    install_release(&rel).await
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // 설치형 배포: 작업 폴더에 매니페스트/ONNX Runtime이 없으면 exe 옆의 것을 사용한다.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if !cli.manifest.exists() && dir.join("config/models.toml").exists() {
+                cli.manifest = dir.join("config/models.toml");
+            }
+            let dll = dir.join("onnxruntime.dll");
+            if std::env::var_os("ORT_DYLIB_PATH").is_none() && dll.exists() {
+                std::env::set_var("ORT_DYLIB_PATH", dll);
+            }
+        }
+    }
+    if !matches!(cli.cmd, Cmd::Update { .. }) && std::env::var_os("VOXFORGE_NO_UPDATE_CHECK").is_none() {
+        startup_update_notice().await;
+    }
     match cli.cmd {
+        Cmd::Update { check, yes } => run_update(check, yes).await?,
         Cmd::Profile { work_dir, multi_speaker, long_book } => {
             let manifest = ModelManifest::load(&cli.manifest)?;
             let snap = ab_profiler::inspect_and_benchmark(&work_dir)?;
