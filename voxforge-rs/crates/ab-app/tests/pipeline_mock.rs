@@ -36,7 +36,7 @@ async fn cancel_resume_retry_cache_and_m4b() {
     let anchors = HashMap::new();
 
     // --- 1차 실행: 3번째 청크 완료 시점에 취소 ---
-    let (tx, mut rx) = mpsc::channel::<PipelineEvent>(256);
+    let (tx, mut rx) = mpsc::channel::<PipelineEvent>(1);
     let cancel = CancellationToken::new();
     let c2 = cancel.clone();
     let watcher = tokio::spawn(async move {

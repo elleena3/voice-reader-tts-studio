@@ -165,7 +165,8 @@ mod live {
         let port: u16 = std::env::var("VOXFORGE_LIVE_PORT").unwrap().parse().unwrap();
         let llm = LlmServer::attach(port, 4096);
         let src = "김 대리는 10시 10분까지 3명이 모여야 한다고 말했다. \"철수야, 서둘러!\" 영희가 소리쳤다. 철수는 조용히 고개를 끄덕였다.";
-        let r = llm.analyze_window("[]", src, "").unwrap();
+        let segs = segment_text(src);
+        let r = assemble_response(&segs, &llm.label_segments("[]", &segs, "").unwrap());
         for u in &r.utterances { println!("{} | {:.2} | {}", u.speaker_id, u.speaker_confidence, u.display_text); }
         println!("updates: {}", r.character_updates.len());
     }
