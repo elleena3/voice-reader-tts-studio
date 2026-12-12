@@ -16,7 +16,12 @@ dependencies = [
  "ab-verifier",
  "anyhow",
  "clap",
+ "encoding_rs",
+ "hex",
+ "regex",
+ "rusqlite",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
  "tracing",
@@ -111,6 +116,7 @@ dependencies = [
  "ab-core",
  "anyhow",
  "async-trait",
+ "tokio",
 ]
 
 [[package]]

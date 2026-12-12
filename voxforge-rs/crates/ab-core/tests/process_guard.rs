@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 fn pid_alive(pid: i32) -> bool {
     // 좀비는 /proc/<pid>/stat 의 상태가 Z 이므로 "살아있음"으로 보지 않는다.
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(s) => s.rsplit(") ").next().map_or(false, |rest| !rest.starts_with('Z')),
+        Ok(s) => s.rsplit(") ").next().is_some_and(|rest| !rest.starts_with('Z')),
         Err(_) => false,
     }
 }

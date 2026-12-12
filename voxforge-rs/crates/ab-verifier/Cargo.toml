@@ -10,3 +10,7 @@ ab-math.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+async-trait.workspace = true

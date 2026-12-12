@@ -7,7 +7,7 @@ use regex::Regex;
 pub fn has_batchim(s: &str) -> bool {
     let last_hangul = s.chars().rev().find(|&c| ('\u{AC00}'..='\u{D7A3}').contains(&c));
     match last_hangul {
-        Some(ch) => ((ch as u32) - 0xAC00) % 28 != 0,
+        Some(ch) => !((ch as u32) - 0xAC00).is_multiple_of(28),
         None => false,
     }
 }
@@ -93,7 +93,7 @@ pub fn latex_to_korean(latex: &str, verbosity: MathVerbosity) -> String {
 
     out = match verbosity {
         MathVerbosity::Precision => out.replace('(', " 괄호 열고 ").replace(')', " 괄호 닫고 "),
-        _ => out.replace('(', ", ").replace(')', ", "),
+        _ => out.replace(['(', ')'], ", "),
     };
 
     out = hangulize_math_tokens(&out);
@@ -232,10 +232,7 @@ mod tests {
 
     #[test]
     fn verification_synonyms_are_stable() {
-        assert_eq!(
-            normalize_math_for_verification("a 플러스 b"),
-            normalize_math_for_verification("a + b").replace("에이", "에이")
-        );
+        assert_eq!(normalize_math_for_verification("a 플러스 b"), normalize_math_for_verification("a + b"));
         assert_eq!(normalize_math_for_verification("엑스 마이너스 와이"), normalize_math_for_verification("엑스 빼기 와이"));
     }
 }

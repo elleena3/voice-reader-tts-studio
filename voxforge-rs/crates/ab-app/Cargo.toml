@@ -14,6 +14,10 @@ ab-verifier.workspace = true
 ab-audio.workspace = true
 ab-bench.workspace = true
 anyhow.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+sha2.workspace = true
+hex.workspace = true
 clap.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -21,6 +25,16 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 
+[lib]
+name = "ab_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "voxforge"
 path = "src/main.rs"
+
+[dev-dependencies]
+tokio.workspace = true
+serde_json.workspace = true
+encoding_rs.workspace = true
+rusqlite.workspace = true

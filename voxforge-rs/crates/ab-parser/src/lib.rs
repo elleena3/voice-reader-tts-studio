@@ -34,7 +34,7 @@ pub fn reflow_korean_txt(raw: &str) -> Vec<String> {
         }
         if current.is_empty() {
             current.push_str(trimmed);
-        } else if current.chars().last().map_or(false, |c| sentence_enders.contains(&c)) {
+        } else if current.chars().last().is_some_and(|c| sentence_enders.contains(&c)) {
             paragraphs.push(std::mem::take(&mut current));
             current.push_str(trimmed);
         } else {
@@ -99,7 +99,7 @@ pub fn build_triple_text(raw: &str, verbosity: MathVerbosity) -> TripleText {
 pub fn group_for_prosody(raw_chunks: Vec<ScriptChunk>, max_chars: usize) -> Vec<ScriptChunk> {
     let mut grouped: Vec<ScriptChunk> = Vec::new();
     for chunk in raw_chunks {
-        let can_merge = grouped.last().map_or(false, |prev| {
+        let can_merge = grouped.last().is_some_and(|prev| {
             prev.chapter_idx == chunk.chapter_idx
                 && prev.speaker_id == chunk.speaker_id
                 && prev.emotion == chunk.emotion

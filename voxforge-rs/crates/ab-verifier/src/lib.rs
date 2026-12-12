@@ -133,3 +133,47 @@ impl CascadeVerifier {
         }
     }
 }
+
+
+/// 모델 불필요 목(Mock) ASR: 공유 셀에 기록된 "마지막 합성 텍스트"를 그대로(또는 훼손해서) 되돌려준다.
+/// **실제 음성 인식이 아니다.** 파이프라인 배선 검증과 판정 로직 단위 테스트 전용.
+pub struct MockEchoAsr {
+    pub last_text: std::sync::Arc<std::sync::Mutex<String>>,
+    /// Some(n): 말꼬리 n글자를 잘라 반환(말꼬리 절단 시뮬레이션). None: 그대로.
+    pub truncate_tail_chars: Option<usize>,
+    pub calls: std::sync::atomic::AtomicUsize,
+}
+
+impl MockEchoAsr {
+    pub fn new(last_text: std::sync::Arc<std::sync::Mutex<String>>) -> Self {
+        Self { last_text, truncate_tail_chars: None, calls: Default::default() }
+    }
+}
+
+#[async_trait]
+impl AsrEngine for MockEchoAsr {
+    async fn transcribe_verbatim(&self, _pcm_16k: &[f32], _lang: &str, _ts: bool) -> Result<AsrOutput> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let t = self.last_text.lock().unwrap().clone();
+        let text = match self.truncate_tail_chars {
+            Some(n) => {
+                let c: Vec<char> = t.chars().collect();
+                c[..c.len().saturating_sub(n)].iter().collect()
+            }
+            None => t,
+        };
+        Ok(AsrOutput { text, timestamps: vec![] })
+    }
+}
+
+/// 모의 화자 임베딩: 영교차율(≈주파수)을 각도로 매핑한 2차원 단위 벡터. 음색이 다르면 코사인이 크게 벌어진다. 테스트 전용.
+pub struct MockEmbedder;
+
+#[async_trait]
+impl SpeakerEmbedder for MockEmbedder {
+    async fn extract_embedding(&self, pcm: &[f32]) -> Result<Vec<f32>> {
+        let zc = pcm.windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count() as f32 / pcm.len().max(1) as f32;
+        let theta = (zc.min(0.5) / 0.5) * std::f32::consts::FRAC_PI_2;
+        Ok(vec![theta.cos(), theta.sin()])
+    }
+}
