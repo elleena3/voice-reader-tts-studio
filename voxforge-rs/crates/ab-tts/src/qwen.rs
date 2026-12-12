@@ -32,6 +32,12 @@ pub fn lang_name(code: &str) -> &'static str {
 }
 
 impl QwenCliEngine {
+    /// 낮은 온도(≤0.5)에서 Qwen3-TTS가 종료 토큰 없이 반복 생성하는 현상이 실측되었다(2048프레임까지 폭주, 무음/잡음 출력).
+    /// 파이프라인의 "온도 낮춰 재시도" 에스컬레이션은 이 엔진에는 역효과이므로 하한 0.7로 고정한다.
+    pub fn effective_temp(t: f32) -> f32 {
+        t.max(0.7)
+    }
+
     /// 12Hz 코드 프레임 상한: 한국어 낭독은 글자당 ≈2.4프레임. 폭주 생성(무한 반복) 방지용으로 2배+여유.
     pub fn max_frames(text: &str) -> usize {
         text.chars().count() * 5 + 40
@@ -44,7 +50,7 @@ impl QwenCliEngine {
 
     /// 테스트 가능하도록 분리된 인자 조립. `ref_txt`는 클로닝 시 참조 대본이 담긴 파일 경로.
     pub fn build_args(&self, req: &SynthRequest, out: &std::path::Path, ref_txt: Option<&std::path::Path>) -> Vec<String> {
-        let mut a: Vec<String> = vec!["--model".into(), self.talker.to_string_lossy().into(), "--codec".into(), self.codec.to_string_lossy().into(), "--lang".into(), lang_name(&req.lang).into(), "--seed".into(), req.seed.to_string(), "--temp".into(), format!("{:.2}", req.temperature), "--max-new".into(), Self::max_frames(&req.text).to_string(), "-o".into(), out.to_string_lossy().into()];
+        let mut a: Vec<String> = vec!["--model".into(), self.talker.to_string_lossy().into(), "--codec".into(), self.codec.to_string_lossy().into(), "--lang".into(), lang_name(&req.lang).into(), "--seed".into(), req.seed.to_string(), "--temp".into(), format!("{:.2}", Self::effective_temp(req.temperature)), "--max-new".into(), Self::max_frames(&req.text).to_string(), "-o".into(), out.to_string_lossy().into()];
         if let (Some(wav), Some(txt)) = (&req.anchor_wav_path, ref_txt) {
             a.extend(["--ref-wav".into(), wav.clone(), "--ref-text".into(), txt.to_string_lossy().into()]);
         } else if let Some(v) = &req.preset_voice {
@@ -149,6 +155,8 @@ mod tests {
         let mut d = eng("m-voicedesign-Q8_0.gguf");
         d.instruct = Some("female, young".into());
         assert!(!d.supports_cloning());
+        assert_eq!(QwenCliEngine::effective_temp(0.45), 0.7);
+        assert_eq!(QwenCliEngine::effective_temp(0.9), 0.9);
         assert!(d.build_args(&req(), Path::new("o.wav"), None).windows(2).any(|w| w == ["--instruct", "female, young"]));
     }
 }

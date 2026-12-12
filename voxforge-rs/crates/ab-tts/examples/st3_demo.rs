@@ -9,7 +9,7 @@ async fn main() -> anyhow::Result<()> {
     let eng = SupertonicEngine::load(std::path::Path::new(&a[2]), 4, 5)?;
     eprintln!("load {:?}, voices {:?}", t0.elapsed(), eng.voices());
     let t1 = std::time::Instant::now();
-    let r = eng.synthesize(&SynthRequest { text: a[4].clone(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some("F1".into()), emotion: EmotionTag::Neutral, seed: 7, temperature: 0.7 }).await?;
+    let r = eng.synthesize(&SynthRequest { text: a[4].clone(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some(a.get(5).cloned().unwrap_or("F1".into())), emotion: EmotionTag::Neutral, seed: 7, temperature: 0.7 }).await?;
     let dur = r.samples.len() as f32 / r.sample_rate as f32;
     let rms = (r.samples.iter().map(|x| x * x).sum::<f32>() / r.samples.len() as f32).sqrt();
     eprintln!("sr={} dur={dur:.2}s rms={rms:.4} synth={:?} rtf={:.2}", r.sample_rate, t1.elapsed(), t1.elapsed().as_secs_f32() / dur);
