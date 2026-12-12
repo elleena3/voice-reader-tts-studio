@@ -1,7 +1,8 @@
 //! Phase 1 LLM 출력 JSON 계약의 파싱·후처리(모델 비의존). 실제 llama-server 호출 어댑터는 사이드카 필요.
 use crate::{build_triple_text, compute_chunk_hash};
-use ab_core::db::{extra_pool_id, AMBIGUOUS_ID, EXTRA_POOL_SIZE};
-use ab_core::models::{ChunkStatus, EmotionTag, MathVerbosity, ScriptChunk};
+use ab_core::db::{extra_pool_id, DbHandle, AMBIGUOUS_ID, EXTRA_POOL_SIZE, NARRATOR_ID};
+use ab_core::models::{CharacterProfile, ChunkStatus, EmotionTag, MathVerbosity, RoleType, ScriptChunk};
+use sha2::Digest;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -66,14 +67,24 @@ pub fn parse_emotion(s: &str) -> EmotionTag {
 }
 
 /// 발화 → `ScriptChunk`. 신뢰도 < 0.75는 `AmbiguousSpeaker`로 격리하고 화자를 예약 슬롯으로 돌린다.
-pub fn utterances_to_chunks(chapter_idx: u32, first_seq: u32, resp: &LlmResponse, v: MathVerbosity) -> Vec<ScriptChunk> {
+///
+/// `resolve`는 발화의 `speaker_id`(정식 ID 또는 별칭)를 `canonical_id`로 바꾼다. `None`(미등록·환각 ID)은 신뢰도와 무관하게
+/// `AmbiguousSpeaker`로 격리한다 — 그렇지 않으면 FK 위반으로 빌드가 중간에 중단된다.
+pub fn utterances_to_chunks(
+    chapter_idx: u32,
+    first_seq: u32,
+    resp: &LlmResponse,
+    v: MathVerbosity,
+    resolve: &dyn Fn(&str) -> Option<String>,
+) -> Vec<ScriptChunk> {
     let mut out: Vec<ScriptChunk> = resp
         .utterances
         .iter()
         .enumerate()
         .map(|(i, u)| {
-            let ambiguous = u.speaker_confidence < AMBIGUOUS_THRESHOLD;
-            let speaker = if ambiguous { AMBIGUOUS_ID.to_string() } else { u.speaker_id.clone() };
+            let resolved = resolve(&u.speaker_id);
+            let ambiguous = u.speaker_confidence < AMBIGUOUS_THRESHOLD || resolved.is_none();
+            let speaker = if ambiguous { AMBIGUOUS_ID.to_string() } else { resolved.unwrap_or_default() };
             let emotion = parse_emotion(&u.emotion);
             // 숫자 구어화는 LLM이 준 context_normalized_text를 우선(문맥 의존: 열 시/십 분), 수식은 ab-math가 처리.
             let source = u.context_normalized_text.as_deref().unwrap_or(&u.display_text);
@@ -139,6 +150,155 @@ pub fn assign_extra_pool(line_counts: &HashMap<String, usize>, profiles: &HashMa
         .collect()
 }
 
+// ------------------------------------------------------------------ 캐릭터 레지스트리 ----
+
+/// 한글 3음절 이름이면 이름(성 제외) 2음절을 자동 별칭으로 추가(김철수 → 철수).
+pub fn derived_aliases(display_name: &str) -> Vec<String> {
+    let chars: Vec<char> = display_name.chars().filter(|c| !c.is_whitespace()).collect();
+    if chars.len() == 3 && chars.iter().all(|c| ('\u{AC00}'..='\u{D7A3}').contains(c)) {
+        vec![chars[1..].iter().collect()]
+    } else {
+        vec![]
+    }
+}
+
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn seed_for(id: &str) -> u64 {
+    let h = sha2::Sha256::digest(id.as_bytes());
+    u64::from_le_bytes(h[..8].try_into().unwrap())
+}
+
+/// Phase 1 결과의 `character_updates`를 SQLite 레지스트리에 반영한다(청크 삽입보다 **먼저** 호출해야 FK가 통과한다).
+/// * `new_character`: 신규 등록(+자동 별칭). 이미 있으면 별칭만 병합.
+/// * `add_alias`: 기존 인물에 별칭 병합. 대상이 없으면 신규 등록으로 취급.
+///
+/// 같은 별칭이 서로 다른 인물에 중복 등록되면 먼저 등록된 인물을 유지한다(첫 승리).
+pub async fn apply_character_updates(db: &DbHandle, updates: &[CharacterUpdate]) -> Result<()> {
+    for u in updates {
+        if u.canonical_id.trim().is_empty() || u.canonical_id == AMBIGUOUS_ID || u.canonical_id == NARRATOR_ID {
+            continue; // 예약 ID는 LLM이 덮어쓸 수 없다
+        }
+        let existing = db.list_characters().await?;
+        let mut taken: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for c in &existing {
+            taken.insert(norm(&c.display_name), c.canonical_id.clone());
+            for a in &c.aliases {
+                taken.insert(norm(a), c.canonical_id.clone());
+            }
+        }
+        let mut incoming: Vec<String> = u.new_aliases.clone();
+        if u.action == "new_character" || existing.iter().all(|c| c.canonical_id != u.canonical_id) {
+            incoming.extend(derived_aliases(&u.display_name));
+        }
+        let mut profile = match existing.into_iter().find(|c| c.canonical_id == u.canonical_id) {
+            Some(c) => c,
+            None => CharacterProfile {
+                canonical_id: u.canonical_id.clone(),
+                display_name: if u.display_name.is_empty() { u.canonical_id.clone() } else { u.display_name.clone() },
+                aliases: vec![],
+                role_type: RoleType::Supporting,
+                gender: u.gender.clone(),
+                age_band: u.age_band.clone(),
+                voice_prompt: u.voice_prompt.clone(),
+                anchor_wav_path: String::new(),
+                anchor_transcript: String::new(),
+                anchor_embedding: None,
+                intense_anchor_path: None,
+                soft_anchor_path: None,
+                preset_fallback: None,
+                fixed_seed: seed_for(&u.canonical_id),
+            },
+        };
+        for a in incoming {
+            let key = norm(&a);
+            if key.is_empty() || key == norm(&profile.display_name) {
+                continue;
+            }
+            if taken.get(&key).is_some_and(|owner| owner != &profile.canonical_id) {
+                continue; // 다른 인물이 이미 점유한 별칭
+            }
+            if !profile.aliases.iter().any(|x| norm(x) == key) {
+                profile.aliases.push(a);
+            }
+        }
+        db.upsert_character(profile).await?;
+    }
+    Ok(())
+}
+
+/// `speaker_id`(정식 ID/표시명/별칭, 공백 무시) → `canonical_id`. 모르면 `None`.
+pub fn resolve_speaker(registry: &[CharacterProfile], speaker: &str) -> Option<String> {
+    if speaker == NARRATOR_ID {
+        return Some(NARRATOR_ID.to_string());
+    }
+    let key = norm(speaker);
+    registry
+        .iter()
+        .find(|c| c.canonical_id == speaker)
+        .or_else(|| registry.iter().find(|c| norm(&c.display_name) == key || c.aliases.iter().any(|a| norm(a) == key)))
+        .filter(|c| c.canonical_id != AMBIGUOUS_ID)
+        .map(|c| c.canonical_id.clone())
+}
+
+/// 다음 요청의 시스템 프롬프트에 주입할 누적 레지스트리(예약 화자 제외).
+pub fn registry_prompt_json(registry: &[CharacterProfile]) -> String {
+    let v: Vec<_> = registry
+        .iter()
+        .filter(|c| c.role_type != RoleType::ExtraPool && c.canonical_id != AMBIGUOUS_ID && c.canonical_id != NARRATOR_ID)
+        .map(|c| serde_json::json!({
+            "canonical_id": c.canonical_id, "display_name": c.display_name, "aliases": c.aliases,
+            "gender": c.gender, "age_band": c.age_band
+        }))
+        .collect();
+    serde_json::to_string(&v).unwrap_or_else(|_| "[]".into())
+}
+
+/// 응답 한 건을 DB에 반영: 캐릭터 갱신 → 화자 해석 → 청크 생성/저장. 반환: 생성된 청크.
+pub async fn ingest_llm_response(db: &DbHandle, chapter_idx: u32, first_seq: u32, resp: &LlmResponse, v: MathVerbosity) -> Result<Vec<ScriptChunk>> {
+    apply_character_updates(db, &resp.character_updates).await?;
+    let registry = db.list_characters().await?;
+    let chunks = utterances_to_chunks(chapter_idx, first_seq, resp, v, &|s| resolve_speaker(&registry, s));
+    for c in &chunks {
+        db.upsert_chunk(c.clone()).await?;
+    }
+    Ok(chunks)
+}
+
+pub const WINDOW_TRIGGER_CHARS: usize = 4_000;
+pub const WINDOW_MAX_CHARS: usize = 3_500;
+
+/// 4,000자를 넘는 챕터를 문단 경계로 2,500~3,500자 윈도우로 분할(마지막 윈도우는 더 짧을 수 있음).
+/// 챕터가 4,000자 이하이면 통째로 한 윈도우. 반환: 윈도우별 문단 목록.
+pub fn split_into_windows(paragraphs: &[String]) -> Vec<Vec<String>> {
+    let total: usize = paragraphs.iter().map(|p| p.chars().count()).sum();
+    if total <= WINDOW_TRIGGER_CHARS {
+        return vec![paragraphs.to_vec()];
+    }
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let (mut cur, mut len) = (Vec::new(), 0usize);
+    for p in paragraphs {
+        let n = p.chars().count();
+        if !cur.is_empty() && len + n > WINDOW_MAX_CHARS {
+            out.push(std::mem::take(&mut cur));
+            len = 0;
+        }
+        cur.push(p.clone());
+        len += n;
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// 직전 윈도우의 마지막 `n`개 (화자, 발화) 이력을 프롬프트용 문자열로.
+pub fn speaker_history_hint(prev: &[ScriptChunk], n: usize) -> String {
+    prev.iter().rev().take(n).rev().map(|c| format!("{}: {}", c.speaker_id, c.text.display_text)).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,7 +316,7 @@ mod tests {
     fn parses_fenced_json_and_builds_chunks() {
         let r = parse_llm_json(SAMPLE).unwrap();
         assert_eq!(r.character_updates[0].new_aliases, vec!["김 대리"]);
-        let c = utterances_to_chunks(2, 10, &r, MathVerbosity::Natural);
+        let c = utterances_to_chunks(2, 10, &r, MathVerbosity::Natural, &|s| Some(s.to_string()));
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].chunk_id, "ch002_00010");
         assert_eq!(c[0].emotion, EmotionTag::Neutral); // 템플릿 복붙 → 안전 폴백
@@ -170,7 +330,7 @@ mod tests {
     #[test]
     fn pause_rules() {
         let r = parse_llm_json(SAMPLE).unwrap();
-        let c = utterances_to_chunks(0, 0, &r, MathVerbosity::Natural);
+        let c = utterances_to_chunks(0, 0, &r, MathVerbosity::Natural, &|s| Some(s.to_string()));
         assert_eq!(c[0].pause_after_ms, 550); // 다음은 화자 전환
         assert_eq!(c[1].pause_after_ms, 120); // 다음이 continuation
         assert_eq!(c[2].pause_after_ms, 1100); // 끝

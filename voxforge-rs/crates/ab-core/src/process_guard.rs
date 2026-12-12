@@ -8,8 +8,10 @@
 use std::io;
 use std::process::Command;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub use unix_impl::GuardedChild;
+#[cfg(all(unix, not(target_os = "linux")))]
+pub use fallback_impl::GuardedChild;
 #[cfg(windows)]
 pub use win_impl::GuardedChild;
 
@@ -17,7 +19,47 @@ pub fn spawn_guarded(cmd: Command) -> io::Result<GuardedChild> {
     GuardedChild::spawn(cmd)
 }
 
-#[cfg(unix)]
+/// Linux 외 Unix(macOS 등) 폴백: 커널 수준 보장이 **없다**. 정상 종료/Drop 시에만 자식을 회수하며,
+/// 부모가 SIGKILL로 죽으면 사이드카가 남을 수 있다(문서화된 한계).
+#[cfg(all(unix, not(target_os = "linux")))]
+mod fallback_impl {
+    use std::io;
+    use std::process::{Child, Command};
+
+    pub struct GuardedChild {
+        child: Option<Child>,
+    }
+
+    impl GuardedChild {
+        pub fn spawn(mut cmd: Command) -> io::Result<Self> {
+            Ok(Self { child: Some(cmd.spawn()?) })
+        }
+        pub fn id(&self) -> u32 {
+            self.child.as_ref().map_or(0, |c| c.id())
+        }
+        pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+            match self.child.as_mut() {
+                Some(c) => c.try_wait(),
+                None => Ok(None),
+            }
+        }
+        pub fn terminate_and_wait(&mut self) -> io::Result<()> {
+            if let Some(mut c) = self.child.take() {
+                let _ = c.kill();
+                c.wait()?;
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for GuardedChild {
+        fn drop(&mut self) {
+            let _ = self.terminate_and_wait();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 mod unix_impl {
     use std::io;
     use std::os::unix::process::CommandExt;

@@ -112,12 +112,10 @@ async fn main() -> Result<()> {
             println!("\n{st:?}");
         }
         Cmd::Review { project_dir } => {
-            let conn = rusqlite::Connection::open(db_path(&project_dir))?;
-            let mut stmt = conn.prepare("SELECT chunk_id, status, last_cer, display_text FROM chunks WHERE status IN ('AmbiguousSpeaker','Warning','NeedsManualFix') ORDER BY chapter_idx, seq_idx")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, String>(3)?)))?;
-            for r in rows {
-                let (id, st, cer, text) = r?;
-                println!("{id}\t{st}\tCER={}\t{}", cer.map_or("-".into(), |c| format!("{:.1}%", c * 100.0)), text.chars().take(40).collect::<String>());
+            let db = ab_core::db::DbHandle::open(&db_path(&project_dir))?;
+            use ab_core::models::ChunkStatus::*;
+            for r in db.list_chunks(vec![AmbiguousSpeaker, Warning, NeedsManualFix]).await? {
+                println!("{}\t{:?}\tCER={}\t{}", r.chunk_id, r.status, r.last_cer.map_or("-".into(), |c| format!("{:.1}%", c * 100.0)), r.display_text.chars().take(40).collect::<String>());
             }
         }
         Cmd::Export { project_dir } => {

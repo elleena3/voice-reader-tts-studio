@@ -31,6 +31,15 @@ pub enum RoleType {
 }
 
 impl RoleType {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "Narrator" => RoleType::Narrator,
+            "Main" => RoleType::Main,
+            "ExtraPool" => RoleType::ExtraPool,
+            _ => RoleType::Supporting,
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             RoleType::Narrator => "Narrator",

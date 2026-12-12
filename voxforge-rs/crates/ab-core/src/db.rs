@@ -83,6 +83,15 @@ impl DbHandle {
         self.run(move |db| db.character_exists(&id)).await
     }
 
+    /// `statuses`가 비어 있으면 전체. (chapter_idx, seq_idx) 순.
+    pub async fn list_chunks(&self, statuses: Vec<ChunkStatus>) -> Result<Vec<ChunkRow>> {
+        self.run(move |db| db.list_chunks(&statuses)).await
+    }
+
+    pub async fn list_characters(&self) -> Result<Vec<CharacterProfile>> {
+        self.run(|db| db.list_characters()).await
+    }
+
     pub async fn record_benchmark(&self, rec: BenchmarkRecord) -> Result<()> {
         self.run(move |db| db.record_benchmark(&rec)).await
     }
@@ -98,6 +107,26 @@ impl DbHandle {
     pub async fn chapter_cache(&self, idx: u32) -> Result<Option<(String, String, u64)>> {
         self.run(move |db| db.chapter_cache(idx)).await
     }
+}
+
+/// 파이프라인/검수용 읽기 전용 행(원시 SQL을 비동기 스레드에서 직접 열지 않도록 DbHandle이 제공).
+#[derive(Debug, Clone)]
+pub struct ChunkRow {
+    pub chunk_id: String,
+    pub chapter_idx: u32,
+    pub seq_idx: u32,
+    pub lang: String,
+    pub speaker_id: String,
+    pub emotion: String,
+    pub tts_input_text: String,
+    pub verify_ref_text: String,
+    pub display_text: String,
+    pub content_hash: String,
+    pub pause_after_ms: u32,
+    pub status: ChunkStatus,
+    pub retry_count: u8,
+    pub last_cer: Option<f64>,
+    pub wav_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -342,6 +371,52 @@ impl ProjectDb {
             .conn
             .prepare("SELECT chunk_id FROM chunks WHERE status=?1 ORDER BY chapter_idx, seq_idx")?;
         let rows = stmt.query_map([status.as_str()], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn list_chunks(&self, statuses: &[ChunkStatus]) -> Result<Vec<ChunkRow>> {
+        let mut sql = String::from(
+            "SELECT chunk_id, chapter_idx, seq_idx, lang, speaker_id, emotion, tts_input_text, verify_ref_text,
+                    display_text, content_hash, pause_after_ms, status, retry_count, last_cer, wav_path FROM chunks",
+        );
+        if !statuses.is_empty() {
+            let list: Vec<String> = statuses.iter().map(|s| format!("'{}'", s.as_str())).collect(); // 열거형 상수만 사용
+            sql.push_str(&format!(" WHERE status IN ({})", list.join(",")));
+        }
+        sql.push_str(" ORDER BY chapter_idx, seq_idx");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            let status: String = r.get(11)?;
+            Ok(ChunkRow {
+                chunk_id: r.get(0)?, chapter_idx: r.get(1)?, seq_idx: r.get(2)?, lang: r.get(3)?, speaker_id: r.get(4)?,
+                emotion: r.get(5)?, tts_input_text: r.get(6)?, verify_ref_text: r.get(7)?, display_text: r.get(8)?,
+                content_hash: r.get(9)?, pause_after_ms: r.get(10)?,
+                status: ChunkStatus::parse(&status).unwrap_or(ChunkStatus::Pending),
+                retry_count: r.get::<_, i64>(12)? as u8, last_cer: r.get(13)?, wav_path: r.get(14)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn list_characters(&self) -> Result<Vec<CharacterProfile>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT canonical_id, display_name, aliases_json, role_type, gender, age_band, voice_prompt, anchor_wav_path,
+                    anchor_transcript, anchor_embedding, intense_anchor_path, soft_anchor_path, preset_fallback, fixed_seed
+             FROM characters ORDER BY canonical_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let aliases: String = r.get(2)?;
+            let emb: Option<Vec<u8>> = r.get(9)?;
+            Ok(CharacterProfile {
+                canonical_id: r.get(0)?, display_name: r.get(1)?,
+                aliases: serde_json::from_str(&aliases).unwrap_or_default(),
+                role_type: RoleType::parse(&r.get::<_, String>(3)?),
+                gender: r.get(4)?, age_band: r.get(5)?, voice_prompt: r.get(6)?, anchor_wav_path: r.get(7)?, anchor_transcript: r.get(8)?,
+                anchor_embedding: emb.map(|b| b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()),
+                intense_anchor_path: r.get(10)?, soft_anchor_path: r.get(11)?, preset_fallback: r.get(12)?,
+                fixed_seed: r.get::<_, i64>(13)? as u64,
+            })
+        })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 

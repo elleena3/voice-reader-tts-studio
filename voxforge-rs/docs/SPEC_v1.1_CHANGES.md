@@ -1,6 +1,6 @@
 # VoxForge-RS 명세 v1.0 → v1.1 변경 이력
 
-원본은 `SPEC_v1.0_original.md`(수정 없음). 아래는 **구현·컴파일·테스트 중 실제로 확인된** 결함과 수정입니다.
+원본은 `SPEC_v1.0_original.md`(수정 없음, diff 가능), 개정본은 [`SPEC_v1.1.md`](SPEC_v1.1.md). 아래는 **구현·컴파일·테스트 중 실제로 확인된** 결함과 수정입니다.
 "확인" 열은 어떻게 확인했는지(테스트 이름/재현)를 뜻합니다.
 
 ## A. 원안 결함 → 수정
@@ -8,11 +8,11 @@
 | # | 영역 | 원안 문제 | v1.1 수정 | 확인 |
 |---|---|---|---|---|
 | 1 | ab-core/db | `chunks.speaker_id` FK + `foreign_keys=ON` 인데 narrator/모호/단역 행이 없어 해당 청크 삽입이 FK 오류 | 마이그레이션 시 `narrator`, `__ambiguous__`, `extra_01..08` 예약 화자 시딩. 미등록 화자는 여전히 FK로 거부 | `db_concurrency::unknown_speaker_still_rejected_by_fk` |
-| 2 | ab-core/db | `tokio::Mutex`를 잡은 채 블로킹 rusqlite 호출(본문은 spawn_blocking이라 했으나 코드는 아님), "액터"라는 주석과도 불일치 | `std::sync::Mutex` + 모든 비동기 API를 `spawn_blocking`으로. 시그니처는 소유값 인자 | `concurrent_updates_lose_nothing`(400태스크/8스레드, 유실 0) |
+| 2 | ab-core/db | `tokio::Mutex`를 잡은 채 블로킹 rusqlite 호출(본문은 spawn_blocking이라 했으나 코드는 아님), "액터"라는 주석과도 불일치 | `std::sync::Mutex` + `DbHandle`의 모든 비동기 API를 `spawn_blocking`으로(파이프라인/CLI의 읽기 쿼리도 `DbHandle::list_chunks/list_characters`로 이동 — 원시 커넥션을 비동기 스레드에서 열지 않음). 시그니처는 소유값 인자 | `concurrent_updates_lose_nothing`(400태스크/8스레드, 유실 0) |
 | 3 | ab-core/db | `status`를 `serde_json::to_string`으로 저장 → `"Passed"`(따옴표 포함) | 평문 `as_str()/parse()` | 쿼리 `status='Passed'` 동작 |
 | 4 | ab-core/db | `upsert_character`가 `role_type/gender/...` 갱신 안 함 | 전 필드 갱신 | 코드 |
 | 5 | ab-core/db | 재실행 시 텍스트가 바뀐 청크도 이전 상태 유지 가능 | `content_hash` 동일할 때만 진행 상태 보존, 다르면 Pending 초기화 | `resume_keeps_progress_only_if_hash_same` |
-| 6 | process_guard | `PR_SET_PDEATHSIG`는 **부모 스레드** 종료 시 발사 → tokio 워커/블로킹 스레드에서 spawn하면 사이드카가 조기 사망 | 프로세스 수명 전용 스포너 스레드에서만 spawn, `prctl` 직후 `getppid()` 재확인(레이스 차단) | `sidecar_dies_when_parent_is_sigkilled`(헬퍼 프로세스를 SIGKILL 후 잔존 0, spawn_blocking에서 만든 사이드카가 스레드 종료 후에도 생존) |
+| 6 | process_guard | `PR_SET_PDEATHSIG`는 **부모 스레드** 종료 시 발사 → tokio 워커/블로킹 스레드에서 spawn하면 사이드카가 조기 사망 | 프로세스 수명 전용 스포너 스레드에서만 spawn, `prctl` 직후 `getppid()` 재확인(레이스 차단) | `guarded_sidecar_survives_spawning_thread_exit_and_dies_with_parent`(스폰 스레드를 join으로 확실히 종료한 뒤에도 사이드카 생존, 부모 SIGKILL 후 잔존 0) + 대조군 `naive_pdeathsig_dies_when_spawning_thread_exits`(순진한 prctl은 스레드 종료 시 실제로 사망 → 테스트가 결함을 구분해 냄) |
 | 7 | workspace | §12.2가 요구하는 `tokio_util::CancellationToken`의 `tokio-util` 의존성 누락 | 워크스페이스 의존성 추가 | 빌드 |
 | 8 | profiler | Split Pipeline을 TierB(≥10GB)에서 허용 → 가용 RAM 10~12GB에서 불변 규칙 3(12GB 미만은 Strict) 위반 | Split은 경량 스택 + 가용 RAM ≥ 12GB일 때만 | `split_pipeline_only_with_light_stack_and_12gb` |
 | 9 | profiler | 티어 판정이 `inspect_and_benchmark` 안에 묻혀 모의 RAM으로 테스트 불가 | `HardwareSnapshot` 주입형 순수 함수(`classify_tier`/`recommend_stack`), LLM 선택은 매니페스트의 RAM/NVMe/디스크 조건으로 자동 강등 | `tier_branching_16_20_and_low`, `llm_auto_downgrade_follows_manifest` |
@@ -23,6 +23,9 @@
 | 14 | ab-audio/resample | 마지막 청크를 0으로 채워 `process`, 필터 지연/꼬리 flush 없음 → 출력 지연·꼬리 절단 | `FftFixedIn` + `process_partial` flush + `output_delay` 보상 | `resample_length_error_under_one_percent`, `resample_preserves_tail_and_level` |
 | 15 | ab-audio/loudnorm | `loudnorm`이 내부적으로 192kHz로 업샘플 → `-ar` 없이는 AAC 인코더가 EINVAL(exit 234)로 실패하거나 96kHz AAC 생성 | `-ar 24000 -ac 1` 명시, 비유한 통계(`-inf`)는 명시적 오류, 실패 시 ffmpeg stderr 포함 | `two_pass_loudnorm_hits_target`(−18±1 LUFS), `chapters_remux_with_copy_and_metadata` |
 | 16 | ab-bench 리포트 | 후보 순서 고정(A=첫 모델), 모델명이 DOM/오디오 경로에 노출, HTML 비이스케이프, 절대경로 | seed 셔플, 모델명은 "공개" 클릭 시 JS로만 렌더, `blind_audio/cand_X.wav` 중립 복사 + 상대경로, `<` 이스케이프 | `blind_report_hides_names_until_reveal_and_escapes` |
+| 18 | 페이드 | 10ms 코사인 페이드를 합성 직후와 내보내기에서 두 번 적용하면 곡선이 제곱됨 | 합성 직후 한 번만 | 코드 |
+| 19 | 이식성 | `cfg(unix)`에서 Linux 전용 `prctl` 호출 → macOS 컴파일 실패 | Linux 전용 구현 + 그 외 Unix kill-on-Drop 폴백 | `aarch64-apple-darwin`/`x86_64-pc-windows-gnu`/Linux 격리 크레이트 `cargo check` |
+| 20 | 레지스트리 | `character_updates`를 소비하는 코드가 없고(별칭 병합·화자 해석), 환각 `speaker_id`는 FK 위반으로 빌드 중단 | `apply_character_updates`/`resolve_speaker`/`registry_prompt_json`/`split_into_windows`, 해석 불가 ID는 `__ambiguous__` 격리 | `registry.rs` 4개 테스트 |
 | 17 | 파이프라인 | (원안 미정의) 중단/이어하기/에스컬레이션이 DB·이벤트와 어떻게 맞물리는지 불명 | `ab-app::pipeline`: 모든 핵심 함수가 `Sender<PipelineEvent>` + `CancellationToken` 수신, 재시도는 최대 3회 후 `NeedsManualFix` 격리, 내보내기는 미완료/격리 청크가 있으면 거부 | `pipeline_mock::cancel_resume_retry_cache_and_m4b` |
 
 ## B. 마일스톤별 상태 (정직한 구분)
@@ -31,15 +34,15 @@
 
 | 마일스톤 | 항목 | 상태 | 비고 |
 |---|---|---|---|
-| M1 | ① 부모 SIGKILL 시 사이드카 잔존 0 | ✅ Linux | Windows Job Object 코드는 `x86_64-pc-windows-gnu`로 **컴파일만** 확인, 실행 미검증 |
+| M1 | ① 부모 SIGKILL 시 사이드카 잔존 0 | ✅ Linux | Windows Job Object 코드는 `x86_64-pc-windows-gnu`로, macOS 폴백은 `aarch64-apple-darwin`으로 **컴파일만** 확인(격리 크레이트). 실행 미검증 |
 | M1 | ② 티어 분기(16/20GB 등) | ✅ | 주입형 스냅샷 |
 | M1 | ③ DbHandle 동시 갱신 | ✅ | |
 | M2 | ① 조사 교정 ② 분수 어순 ③ G2P CER 0 ④ EPUB 이미지 분류 | ✅ | `.epub` 실제 파싱(ZIP/XML)은 미구현 — 분류 함수만 |
 | M3 | ① 리샘플 오차 <1% ② −18±1 LUFS | ✅ | ffmpeg 6.1 |
 | M3 | ③ 합성→중단→이어하기→`-c copy` M4B | 🟡 | **MOCK 사인파 엔진.** 파이프라인 배선 검증이며 합성 품질은 미검증 |
 | M3 | 실제 엔진(Supertonic/Qwen3-TTS) 및 Transcribe 2 Nano ONNX | ⛔ | 모델 가중치/ONNX Runtime/사이드카 다운로드 불가(네트워크 허용 목록) |
-| M4 | ① 5인 소설 별칭 병합(`김철수`/`철수`/`김 대리`) | ⛔ | Phase 1 LLM(llama-server+모델) 필요. JSON 계약 파싱·후처리·단역 풀만 구현/테스트 |
-| M4 | ② 타 화자 WAV → VoiceDrift Fail | 🟡 | MOCK 임베더 |
+| M4 | ① 별칭 병합(`김철수`/`철수`/`김 대리` → 단일 `canonical_id`) | 🟡 | **canned JSON 3개 챕터**로 결정론 검증(레지스트리·별칭·환각 ID 격리). 실제 LLM이 이런 JSON을 *생성*하는 정확도는 ⛔(llama-server+모델 필요, 별도 eval) |
+| M4 | ② 타 화자 WAV → VoiceDrift Fail | 🟡 | MOCK 임베더(판정 로직만). 실제 WeSpeaker 임계값(0.62/0.52/마진 0.05) 보정은 ⛔ |
 | M4 | ③ 말꼬리 절단 → DSP/`tail_jamo_cer` Fail + 2분할 재시도 | 🟡 | DSP는 합성 신호, ASR은 MOCK |
 | M5 | ① 2종 비교·Effective RTF·`benchmark_history` | 🟡 | MOCK 엔진 2종 |
 | M5 | ② `blind_report.html` 재생 경로 유효성 | ✅ | |

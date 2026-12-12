@@ -1,7 +1,7 @@
 # VoxForge-RS
 
 CPU 전용·RAM 24GB 이하 환경에서 한국어 도서를 다화자 오디오북(M4B + SRT/LRC)으로 변환하는 순수 Rust 워크스페이스.
-설계 명세: [`docs/SPEC_v1.0_original.md`](docs/SPEC_v1.0_original.md) → 구현 중 발견한 결함과 수정은 [`docs/SPEC_v1.1_CHANGES.md`](docs/SPEC_v1.1_CHANGES.md) (**마일스톤별 실제 검증 범위 표 포함**).
+설계 명세: [`docs/SPEC_v1.1.md`](docs/SPEC_v1.1.md) (원본 [`v1.0`](docs/SPEC_v1.0_original.md) 보존) · 구현 중 발견한 결함과 수정은 [`docs/SPEC_v1.1_CHANGES.md`](docs/SPEC_v1.1_CHANGES.md) (**마일스톤별 실제 검증 범위 표 포함**).
 
 ## 현재 상태
 실제 TTS/ASR/LLM 모델·사이드카 없이 검증 가능한 부분(코어, 프로파일러, 수식·G2P, 오디오 마스터링, 파이프라인 배선)이 구현·테스트되어 있고,
