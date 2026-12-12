@@ -273,15 +273,25 @@ pub const WINDOW_MAX_CHARS: usize = 3_500;
 /// 4,000자를 넘는 챕터를 문단 경계로 2,500~3,500자 윈도우로 분할(마지막 윈도우는 더 짧을 수 있음).
 /// 챕터가 4,000자 이하이면 통째로 한 윈도우. 반환: 윈도우별 문단 목록.
 pub fn split_into_windows(paragraphs: &[String]) -> Vec<Vec<String>> {
+    split_into_windows_with(paragraphs, WINDOW_TRIGGER_CHARS, WINDOW_MAX_CHARS)
+}
+
+/// v1.1: 윈도우 상한은 `n_ctx`에서 역산해야 한다. 한국어는 ≈1토큰/자이고 JSON 출력이 입력의 ≈1.5배라
+/// 명세의 3,500자 윈도우는 n_ctx 4,096~8,192에 들어가지 않는다. `window_chars_for_ctx` 참조.
+pub fn window_chars_for_ctx(n_ctx: u32) -> usize {
+    ((n_ctx as usize).saturating_sub(800) / 3).clamp(300, WINDOW_MAX_CHARS)
+}
+
+pub fn split_into_windows_with(paragraphs: &[String], trigger: usize, max: usize) -> Vec<Vec<String>> {
     let total: usize = paragraphs.iter().map(|p| p.chars().count()).sum();
-    if total <= WINDOW_TRIGGER_CHARS {
+    if total <= trigger {
         return vec![paragraphs.to_vec()];
     }
     let mut out: Vec<Vec<String>> = Vec::new();
     let (mut cur, mut len) = (Vec::new(), 0usize);
     for p in paragraphs {
         let n = p.chars().count();
-        if !cur.is_empty() && len + n > WINDOW_MAX_CHARS {
+        if !cur.is_empty() && len + n > max {
             out.push(std::mem::take(&mut cur));
             len = 0;
         }
@@ -297,6 +307,69 @@ pub fn split_into_windows(paragraphs: &[String]) -> Vec<Vec<String>> {
 /// 직전 윈도우의 마지막 `n`개 (화자, 발화) 이력을 프롬프트용 문자열로.
 pub fn speaker_history_hint(prev: &[ScriptChunk], n: usize) -> String {
     prev.iter().rev().take(n).rev().map(|c| format!("{}: {}", c.speaker_id, c.text.display_text)).collect::<Vec<_>>().join("\n")
+}
+
+// ------------------------------------------------------------ 환각/변조 검증 ----
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// 실제 소형 LLM은 `display_text`를 임의로 바꾼다(`10시`→`10 시`, 문장 누락). 원문 보존 불변식을 코드로 강제한다.
+/// 공백·구두점을 무시하고 비교해 원문의 부분 문자열이 아니면 그 발화의 신뢰도를 0으로 내려 `AmbiguousSpeaker`로 격리하고
+/// 경고를 반환한다. 반환: (경고 목록, 원문 커버리지 0~1).
+pub fn validate_against_source(source: &str, resp: &mut LlmResponse) -> (Vec<String>, f32) {
+    let src = squash(source);
+    let mut warnings = Vec::new();
+    let mut covered = 0usize;
+    for (i, u) in resp.utterances.iter_mut().enumerate() {
+        let d = squash(&u.display_text);
+        if d.is_empty() {
+            continue;
+        }
+        if src.contains(&d) {
+            covered += d.chars().count();
+        } else {
+            warnings.push(format!("발화 {i}: display_text가 원문의 부분 문자열이 아님 → 격리"));
+            u.speaker_confidence = 0.0;
+        }
+    }
+    (warnings, covered as f32 / src.chars().count().max(1) as f32)
+}
+
+/// LLM 분석이 실패/불량일 때의 안전 폴백: 원문을 문장 단위로 나레이터 발화로 만든다.
+pub fn narrator_fallback(source: &str) -> LlmResponse {
+    let mut utterances = Vec::new();
+    let mut cur = String::new();
+    for ch in source.chars() {
+        cur.push(ch);
+        if matches!(ch, '.' | '!' | '?' | '…') && cur.chars().count() >= 8 {
+            utterances.push(narrator_utt(std::mem::take(&mut cur)));
+        }
+    }
+    if !cur.trim().is_empty() {
+        utterances.push(narrator_utt(cur));
+    }
+    LlmResponse { character_updates: vec![], utterances }
+}
+
+fn narrator_utt(text: String) -> Utterance {
+    Utterance {
+        speaker_id: NARRATOR_ID.into(), speaker_confidence: 1.0, lang: "ko".into(), emotion: "Neutral".into(),
+        is_monologue: false, continuation: false, display_text: text.trim().to_string(), context_normalized_text: None,
+    }
+}
+
+/// Phase 1 시스템 프롬프트(JSON 계약 + 누적 레지스트리 주입).
+pub fn build_phase1_prompt(registry_json: &str) -> String {
+    format!(
+        "당신은 소설 대본 분석기다. 반드시 JSON 객체 하나만 출력한다.\n\
+스키마: {{\"character_updates\":[{{\"action\":\"new_character|add_alias\",\"canonical_id\":\"char_xxx\",\"display_name\":\"\",\"new_aliases\":[],\"gender\":\"male|female\",\"age_band\":\"30s\",\"voice_prompt\":\"\"}}],\
+\"utterances\":[{{\"speaker_id\":\"narrator 또는 canonical_id\",\"speaker_confidence\":0.0,\"lang\":\"ko\",\"emotion\":\"Neutral|Soft|Intense|Joyful|Tense\",\"is_monologue\":false,\"continuation\":false,\"display_text\":\"\",\"context_normalized_text\":\"\"}}]}}\n\
+규칙: display_text는 입력 원문을 **한 글자도 바꾸지 말고** 그대로 잘라 쓴다(공백·숫자 포함). 입력 전체를 빠짐없이 순서대로 나눈다. \
+지문은 speaker_id를 narrator로, 대사는 말한 인물의 canonical_id로 한다. 같은 인물의 호칭/별칭은 새 인물을 만들지 말고 add_alias를 쓴다. \
+확실하지 않으면 speaker_confidence를 0.5 이하로 낮춘다.\n기존 인물 레지스트리: {registry_json}"
+    )
 }
 
 #[cfg(test)]
@@ -351,5 +424,30 @@ mod tests {
         assert_eq!(m.get("a").unwrap(), "extra_01");
         assert_eq!(m.get("c").unwrap(), "extra_07");
         assert!(!m.contains_key("b")); // 5문장 이상은 개별 보이스
+    }
+
+    #[test]
+    fn validator_quarantines_mutated_text_and_reports_coverage() {
+        let src = "김 대리는 10시 10분까지 3명이 모여야 한다고 말했다. \"철수야, 서둘러!\" 영희가 소리쳤다.";
+        let mut r = parse_llm_json(r#"{"utterances":[
+          {"speaker_id":"narrator","speaker_confidence":1.0,"lang":"ko","emotion":"Neutral","display_text":"김 대리는 10시 10분까지 3명이 모여야 한다고 말했다."},
+          {"speaker_id":"char_a","speaker_confidence":1.0,"lang":"ko","emotion":"Neutral","display_text":"철수야, 서둘러!"},
+          {"speaker_id":"char_a","speaker_confidence":1.0,"lang":"ko","emotion":"Neutral","display_text":"영희가 크게 소리쳤다."}]}"#).unwrap();
+        let (w, cov) = validate_against_source(src, &mut r);
+        assert_eq!(w.len(), 1);
+        assert_eq!(r.utterances[2].speaker_confidence, 0.0);
+        assert!(cov > 0.7 && cov < 1.0, "{cov}");
+        // 공백만 바뀐 경우(10 시)는 원문 보존으로 인정
+        let mut r2 = parse_llm_json(r#"{"utterances":[{"speaker_id":"narrator","speaker_confidence":1.0,"lang":"ko","emotion":"Neutral","display_text":"김 대리는 10 시 10 분까지"}]}"#).unwrap();
+        assert!(validate_against_source(src, &mut r2).0.is_empty());
+    }
+
+    #[test]
+    fn fallback_covers_everything_and_window_scales_with_ctx() {
+        let src = "첫 번째 문장입니다. 두 번째 문장입니다! 마지막";
+        let f = narrator_fallback(src);
+        assert_eq!(f.utterances.iter().map(|u| squash(&u.display_text)).collect::<String>(), squash(src));
+        assert!(window_chars_for_ctx(4096) < 1200 && window_chars_for_ctx(8192) > window_chars_for_ctx(4096));
+        assert!(build_phase1_prompt("[]").contains("한 글자도 바꾸지"));
     }
 }

@@ -40,7 +40,8 @@
 | M2 | ① 조사 교정 ② 분수 어순 ③ G2P CER 0 ④ EPUB 이미지 분류 | ✅ | `.epub` 실제 파싱(ZIP/XML)은 미구현 — 분류 함수만 |
 | M3 | ① 리샘플 오차 <1% ② −18±1 LUFS | ✅ | ffmpeg 6.1 |
 | M3 | ③ 합성→중단→이어하기→`-c copy` M4B | 🟡 | **MOCK 사인파 엔진.** 파이프라인 배선 검증이며 합성 품질은 미검증 |
-| M3 | 실제 엔진(Supertonic/Qwen3-TTS) 및 Transcribe 2 Nano ONNX | ⛔ | 모델 가중치/ONNX Runtime/사이드카 다운로드 불가(네트워크 허용 목록) |
+| M3 | 실제 엔진(Supertonic/Qwen3-TTS) 및 Nano ASR·WeSpeaker 어댑터 | ⛔ | 가중치(WeSpeaker ONNX, Supertonic ONNX, Nano GGUF, Qwen3.5-4B GGUF)와 llama.cpp 빌드는 확보했으나 **Rust 어댑터 미작성**(`ort` load-dynamic, 80-bin Fbank, Supertonic 한국어 지원 확인, GGUF ASR 런타임 필요). **발견:** Cohere Nano는 ONNX가 아니라 **GGUF만 배포** → 명세의 `ort` 가정이 틀림(ggml 계열 런타임 필요) |
+| M4 | **실제 LLM(Qwen3.5-4B Q4_K_M, llama.cpp, CPU 2스레드) 연결** | ✅ 연결 / ⛔ 품질 | `voxforge analyze`가 사이드카(가드 프로세스)·HTTP·JSON 파싱·레지스트리 반영까지 실동작. **측정 결과:** 73자 입력 1건에 ≈80 s(≈4 tok/s). 4B 모델은 `display_text`에 공백을 삽입하고 한 문장(`영희가 소리쳤다`)을 **누락**했으며 화자를 오귀속, 숫자 한글화 미수행 → 신규 `validate_against_source`(커버리지 86% < 90%)가 이를 잡아 **나레이터 폴백**으로 안전하게 처리. 즉 4B 단독으로는 다화자 분석 품질 부족(더 큰 모델 또는 문장 단위 분할 프롬프트 필요, 별도 eval 과제) |
 | M4 | ① 별칭 병합(`김철수`/`철수`/`김 대리` → 단일 `canonical_id`) | 🟡 | **canned JSON 3개 챕터**로 결정론 검증(레지스트리·별칭·환각 ID 격리). 실제 LLM이 이런 JSON을 *생성*하는 정확도는 ⛔(llama-server+모델 필요, 별도 eval) |
 | M4 | ② 타 화자 WAV → VoiceDrift Fail | 🟡 | MOCK 임베더(판정 로직만). 실제 WeSpeaker 임계값(0.62/0.52/마진 0.05) 보정은 ⛔ |
 | M4 | ③ 말꼬리 절단 → DSP/`tail_jamo_cer` Fail + 2분할 재시도 | 🟡 | DSP는 합성 신호, ASR은 MOCK |
@@ -52,7 +53,8 @@
 
 * `recommend_stack`의 모델 ID 우선순위 목록(`qwen4_35b_iq3 → … → qwen35_4b_q4`)이 코드에 남아 있음 → 매니페스트의 `priority` 필드로 이관 필요(모델명은 데이터로만 둔다는 원칙 미완).
 * G2P는 형태소 정보가 필요한 용언 어간 뒤 경음화(`앉다→안따`) 등은 근사하지 않음(참조/가설 양쪽에 동일 적용되므로 CER 비교에는 영향 작음).
-* `ort` 기반 백엔드(Cohere/WeSpeaker/Supertonic)는 미포함. 추가 시 빌드가 ONNX Runtime 바이너리를 내려받으므로 **비기본 `onnx` feature**로 분리할 것(이 환경에서는 해당 CDN 접근을 검증하지 못함).
+* 실제 어댑터는 LLM(Phase 1)만 연결됨. `ort` 기반 백엔드(WeSpeaker/Supertonic)와 GGUF ASR은 미포함. 추가 시 빌드가 ONNX Runtime 바이너리를 내려받으므로 **비기본 `onnx` feature**로 분리할 것(이 환경에서는 해당 CDN 접근을 검증하지 못함).
 * DSP의 `tail_energy_drop_abrupt`는 "끝이 큰 에너지로 끝나면 절단"으로 판정하므로, TTS 엔진이 말꼬리를 감쇠 없이 끝내면 오탐 가능 → 실제 엔진 연결 후 임계값 보정 필요.
 * 호흡 간격 1100ms(문단/장면 전환)는 챕터 끝에만 적용(발화 JSON에 장면 전환 플래그가 없음).
-* `Cmd::Bench/Analyze/Anchors`는 모델이 없어 명시적 오류로 종료(가짜 성공 없음).
+* 윈도우 크기는 `n_ctx`에서 역산(`window_chars_for_ctx`: 4096→≈1,000자). 명세의 3,500자 윈도우는 n_ctx 4096~8192에 맞지 않았음(정정 사항).
+* `Cmd::Bench/Anchors`는 모델이 없어 명시적 오류로 종료(가짜 성공 없음).

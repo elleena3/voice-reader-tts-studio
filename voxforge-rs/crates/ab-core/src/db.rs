@@ -44,6 +44,11 @@ impl DbHandle {
         self.run(move |db| db.upsert_character(&c)).await
     }
 
+    /// 재분석 시 한 챕터의 기존 청크를 모두 제거(오디오 파일은 content_hash가 달라 재사용되지 않는다).
+    pub async fn delete_chapter_chunks(&self, chapter_idx: u32) -> Result<usize> {
+        self.run(move |db| db.delete_chapter_chunks(chapter_idx)).await
+    }
+
     pub async fn upsert_chunk(&self, c: ScriptChunk) -> Result<()> {
         self.run(move |db| db.upsert_chunk(&c)).await
     }
@@ -418,6 +423,10 @@ impl ProjectDb {
             })
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn delete_chapter_chunks(&self, chapter_idx: u32) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM chunks WHERE chapter_idx = ?1", [chapter_idx])?)
     }
 
     pub fn count_chunks(&self) -> Result<usize> {

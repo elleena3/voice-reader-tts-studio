@@ -34,7 +34,23 @@ enum Cmd {
     /// 텍스트 수집: 인코딩 복구·Reflow·수식 변환·청크화 (.epub은 아직 미지원)
     Init { book: PathBuf, project_dir: PathBuf },
     /// Phase 1 대본·화자 분석 (llama-server 사이드카 필요)
-    Analyze { project_dir: PathBuf },
+    Analyze {
+        project_dir: PathBuf,
+        /// llama-server 바이너리 경로(생략 시 --attach-port 필요)
+        #[arg(long)]
+        server_bin: Option<PathBuf>,
+        #[arg(long, default_value = "models/qwen35-4b-q4.gguf")]
+        gguf: PathBuf,
+        #[arg(long, default_value_t = 18080)]
+        port: u16,
+        #[arg(long, default_value_t = 4096)]
+        n_ctx: u32,
+        #[arg(long)]
+        threads: Option<usize>,
+        /// 이미 실행 중인 서버에 붙기(서버를 종료하지 않음)
+        #[arg(long)]
+        attach: bool,
+    },
     /// 캐릭터 보이스 앵커 창조 (TTS 모델 필요)
     Anchors { project_dir: PathBuf },
     /// TTS 합성 + 역검증 + 재시도 (중단 이어하기). 실제 엔진이 없으면 `--mock`만 가능
@@ -89,7 +105,17 @@ async fn main() -> Result<()> {
             let n = init_from_txt(&project_dir, &bytes, MathVerbosity::Natural).await?;
             println!("청크 {n}개 생성 → {}", project_dir.display());
         }
-        Cmd::Analyze { .. } => need_models("`analyze`")?,
+        Cmd::Analyze { project_dir, server_bin, gguf, port, n_ctx, threads, attach } => {
+            let llm = if attach {
+                ab_app::llm_client::LlmServer::attach(port, n_ctx)
+            } else {
+                let bin = server_bin.context("--server-bin 또는 --attach 가 필요합니다")?;
+                let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+                ab_app::llm_client::LlmServer::spawn(&bin, &gguf, port, n_ctx, threads.unwrap_or_else(|| cores.saturating_sub(2).max(2)))?
+            };
+            let st = ab_app::analyze::run_analyze(&project_dir, &llm, MathVerbosity::Natural, |m| eprintln!("{m}")).await?;
+            println!("{st:?}");
+        }
         Cmd::Anchors { .. } => need_models("`anchors`")?,
         Cmd::Bench => need_models("`bench`")?,
         Cmd::Build { project_dir, mock } => {
