@@ -58,6 +58,12 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\VoxForge\VoxForge 제거.lnk" "$INSTDIR\uninstall.exe"
 SectionEnd
 
+; 자동 업데이트(/S)로 설치된 경우 끝나면 앱을 다시 열어 준다.
+Function .onInstSuccess
+  IfSilent 0 +2
+  Exec '"$INSTDIR\voxforge-gui.exe"'
+FunctionEnd
+
 Section "Uninstall"
   Delete "$INSTDIR\voxforge.exe"
   Delete "$INSTDIR\voxforge-gui.exe"

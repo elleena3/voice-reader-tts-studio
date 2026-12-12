@@ -90,12 +90,45 @@ fn curl(args: &[&str], max_time: u32) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-/// 새 버전이 있으면 `Some`. 네트워크 실패는 `Err`.
+/// 저장소의 `releases/latest.json`(GitHub Release를 못 만드는 환경용 업데이트 채널).
+/// 예: {"version":"1.3.1","installer":"voxforge-setup-1.3.1.exe","notes":"..."} — 설치 파일과 .sha256은 같은 폴더.
+pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/elleena3/voice-reader-tts-studio/claude/clever-johnson-j2b2w0/voxforge-rs/releases/latest.json";
+
+fn manifest_url() -> String {
+    std::env::var("VOXFORGE_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST_URL.to_string())
+}
+
+pub fn pick_manifest(m: &Value, base_url: &str, current: &str) -> Option<Release> {
+    let ver = m["version"].as_str()?;
+    let name = m["installer"].as_str()?;
+    // 파일명은 서버가 준 값: 경로 구분자·이상한 문자가 있으면 거부(경로 주입 방지).
+    if !name.starts_with("voxforge-setup-") || !name.ends_with(".exe") || name.contains(['/', '\\', ':', '?', '#', ' ']) { return None; }
+    parse_version(ver)?;
+    if !is_newer(ver, current) { return None; }
+    let base = base_url.rsplit_once('/')?.0;
+    Some(Release {
+        version: ver.to_string(),
+        installer_url: format!("{base}/{name}"),
+        installer_name: name.to_string(),
+        sha_url: format!("{base}/{name}.sha256"),
+        notes: m["notes"].as_str().unwrap_or("").to_string(),
+    })
+}
+
+/// 새 버전이 있으면 `Some`. 두 채널(latest.json → GitHub Releases) 모두 실패해야 `Err`.
 pub fn check(max_time: u32) -> Result<Option<Release>> {
+    let murl = manifest_url();
+    let m = curl(&[&murl], max_time).and_then(|b| Ok(serde_json::from_slice::<Value>(&b)?));
+    if let Ok(j) = &m {
+        if let Some(r) = pick_manifest(j, &murl, CURRENT) { return Ok(Some(r)); }
+    }
     let url = format!("https://api.github.com/repos/{}/releases?per_page=30", repo());
-    let body = curl(&["-H", "Accept: application/vnd.github+json", &url], max_time)?;
-    let json: Value = serde_json::from_slice(&body).context("릴리스 응답 파싱 실패")?;
-    Ok(pick_latest(&json, CURRENT))
+    let rel = curl(&["-H", "Accept: application/vnd.github+json", &url], max_time)
+        .and_then(|body| serde_json::from_slice::<Value>(&body).context("릴리스 응답 파싱 실패"));
+    match rel {
+        Ok(json) => Ok(pick_latest(&json, CURRENT)),
+        Err(e) => if m.is_ok() { Ok(None) } else { Err(e) },
+    }
 }
 
 pub fn sha256_file(p: &Path) -> Result<String> {
@@ -172,6 +205,20 @@ mod tests {
         let mut assets = vec![json!({"name": n, "browser_download_url": format!("https://x/{n}")})];
         if with_sha { assets.push(json!({"name": format!("{n}.sha256"), "browser_download_url": format!("https://x/{n}.sha256")})); }
         json!({"tag_name": tag, "draft": false, "prerelease": pre, "body": "notes", "assets": assets})
+    }
+
+    #[test]
+    fn manifest_channel() {
+        let base = "https://raw.example/x/releases/latest.json";
+        let m = json!({"version": "1.3.1", "installer": "voxforge-setup-1.3.1.exe", "notes": "n"});
+        let r = pick_manifest(&m, base, "1.3.0").unwrap();
+        assert_eq!(r.installer_url, "https://raw.example/x/releases/voxforge-setup-1.3.1.exe");
+        assert_eq!(r.sha_url, "https://raw.example/x/releases/voxforge-setup-1.3.1.exe.sha256");
+        assert!(pick_manifest(&m, base, "1.3.1").is_none());
+        let bad = json!({"version": "9.0.0", "installer": "../evil.exe"});
+        assert!(pick_manifest(&bad, base, "1.0.0").is_none());
+        let bad2 = json!({"version": "9.0.0", "installer": "voxforge-setup-9.exe?x=1"});
+        assert!(pick_manifest(&bad2, base, "1.0.0").is_none());
     }
 
     #[test]

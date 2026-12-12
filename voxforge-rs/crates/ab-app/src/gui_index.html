@@ -455,7 +455,7 @@ async function poll(){try{const {job}=await api('/api/job');const running=job&&j
     if(job.kind==='edit'&&tl){const keep=[...sel];await loadTimeline(tl.chapter);sel=new Set(keep);renderSents();drawWave();showEditor()}}
   lastJobState=job?job.state:null}catch(e){}}
 setInterval(()=>{if(dlActive||modelsOpen)(modelsOpen?loadModels():Promise.resolve()).then(()=>dlActive&&loadEnv())},1500);setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
-(async()=>{await loadEnv();await loadProjects();poll();checkUpdate()})();
+(async()=>{await loadEnv();await loadProjects();poll();checkUpdate();setInterval(checkUpdate,6*3600*1000)})();
 </script>
 </body>
 </html>

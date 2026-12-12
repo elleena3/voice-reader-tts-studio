@@ -25,4 +25,6 @@ printf '@echo off\r\nset "PATH=%%~dp0;%%PATH%%"\r\ncd /d "%%USERPROFILE%%"\r\nec
 mkdir -p "$OUT"; NAME="voxforge-setup-$VERSION.exe"
 makensis -V2 -DVERSION="$VERSION" -DSTAGE="$STAGE" -DOUTFILE="$(realpath "$OUT")/$NAME" installer/voxforge.nsi
 ( cd "$OUT" && sha256sum "$NAME" > "$NAME.sha256" )
+# 앱의 자동 업데이트가 읽는 안내 파일(설치 파일·.sha256과 같은 폴더에 올린다)
+printf '{"version":"%s","installer":"%s","notes":"%s"}\n' "$VERSION" "$NAME" "${RELEASE_NOTES:-VoxForge $VERSION}" > "$OUT/latest.json"
 ls -lh "$OUT/$NAME" "$OUT/$NAME.sha256"
