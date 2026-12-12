@@ -1,1 +1,1 @@
-{"version":"1.3.8","installer":"voxforge-setup-1.3.8.exe","notes":"llama-server 받기 수정(릴리스 태그로 파일 이름 구성)"}
+{"version":"1.3.9","installer":"voxforge-setup-1.3.9.exe","notes":"자동 업데이트 반복 문제 수정(설치 전에 실행 중인 앱 종료)"}
