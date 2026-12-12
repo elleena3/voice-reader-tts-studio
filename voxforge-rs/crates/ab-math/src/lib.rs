@@ -100,8 +100,10 @@ pub fn latex_to_korean(latex: &str, verbosity: MathVerbosity) -> String {
     normalize_spaces(&out)
 }
 
+pub use number_ko::normalize_plain_numbers_ko;
+
 pub fn normalize_math_for_verification(text: &str) -> String {
-    let mut s = hangulize_math_tokens(text);
+    let mut s = hangulize_math_tokens(&number_ko::normalize_plain_numbers_ko(text));
     for (from, to) in [
         ("플러스", "더하기"), ("마이너스", "빼기"), ("이퀄", "는"),
         ("곱셈", "곱하기"), ("나눗셈", "나누기"), ("제곱근", "루트"),

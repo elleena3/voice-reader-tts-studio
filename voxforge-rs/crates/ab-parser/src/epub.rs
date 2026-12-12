@@ -70,7 +70,7 @@ pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)>
     r.config_mut().trim_text(false);
     r.config_mut().check_end_names = false;
     let (mut paras, mut cur) = (Vec::<String>::new(), String::new());
-    let (mut heading, mut title_tag) = (None::<String>, None::<String>);
+    let (mut heading, mut title_tag, mut heading_attr) = (None::<String>, None::<String>, None::<String>);
     let (mut skip_depth, mut in_head_title, mut in_heading) = (0usize, false, false);
     let mut heading_buf = String::new();
     let mut skipped = 0usize;
@@ -97,6 +97,10 @@ pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)>
                 if matches!(name.as_slice(), b"h1" | b"h2" | b"h3") && heading.is_none() {
                     in_heading = true;
                     heading_buf.clear();
+                    // 일부 EPUB은 제목을 본문 없이 `title` 속성에만 둔다.
+                    if let Some(t) = attr(&e, "title").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+                        heading_attr = Some(t);
+                    }
                 }
                 if name == b"img" {
                     let alt = attr(&e, "alt").unwrap_or_default();
@@ -149,7 +153,7 @@ pub fn parse_xhtml(xhtml: &[u8]) -> Result<(Option<String>, Vec<String>, usize)>
         buf.clear();
     }
     flush(&mut cur, &mut paras);
-    Ok((heading.or(title_tag), paras, skipped))
+    Ok((heading.or(heading_attr).or(title_tag), paras, skipped))
 }
 
 pub fn parse_epub(bytes: &[u8]) -> Result<EpubBook> {
@@ -203,6 +207,37 @@ pub fn parse_epub(bytes: &[u8]) -> Result<EpubBook> {
     if spine.is_empty() {
         bail!("OPF spine이 비어 있음");
     }
+    // NCX 목차(있으면): 파일 경로 → 라벨. `<title>`이 책 제목으로 통일된 EPUB에서 챕터 제목의 최우선 출처.
+    let mut toc: HashMap<String, String> = HashMap::new();
+    if let Some((href, _)) = manifest.values().find(|(_, mt)| mt.contains("ncx")) {
+        if let Ok(ncx) = read_entry(&mut z, &join_path(&base, &percent_decode(href))) {
+            let mut r = Reader::from_reader(ncx.as_slice());
+            let (mut b, mut label, mut in_text, mut in_label) = (Vec::new(), String::new(), false, false);
+            loop {
+                match r.read_event_into(&mut b) {
+                    Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                        b"navLabel" => { in_label = true; label.clear(); }
+                        b"text" if in_label => in_text = true,
+                        _ => {}
+                    },
+                    Ok(Event::Empty(e)) if e.local_name().as_ref() == b"content" => {
+                        if let Some(src) = attr(&e, "src") {
+                            toc.entry(join_path(&base, &percent_decode(&src))).or_insert_with(|| label.trim().to_string());
+                        }
+                    }
+                    Ok(Event::Text(t)) if in_text => label.push_str(&t.unescape().unwrap_or_default()),
+                    Ok(Event::End(e)) => match e.local_name().as_ref() {
+                        b"text" => in_text = false,
+                        b"navLabel" => in_label = false,
+                        _ => {}
+                    },
+                    Ok(Event::Eof) | Err(_) => break,
+                    _ => {}
+                }
+                b.clear();
+            }
+        }
+    }
     let mut book = EpubBook::default();
     for (n, idref) in spine.iter().enumerate() {
         let Some((href, mt)) = manifest.get(idref) else { continue };
@@ -217,7 +252,7 @@ pub fn parse_epub(bytes: &[u8]) -> Result<EpubBook> {
             continue;
         }
         // 제목 문단이 본문 첫 줄과 같으면 중복 낭독을 피하려고 본문에서 뺀다
-        let title = title.unwrap_or_else(|| format!("{}", n + 1));
+        let title = toc.get(&path).filter(|t| !t.is_empty()).cloned().or(title).unwrap_or_else(|| format!("{}", n + 1));
         let paras: Vec<String> = paras.into_iter().enumerate().filter(|(i, p)| !(*i == 0 && *p == title)).map(|(_, p)| p).collect();
         if !paras.is_empty() {
             book.chapters.push(EpubChapter { title, paragraphs: paras });

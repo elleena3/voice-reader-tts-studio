@@ -69,3 +69,62 @@ pub fn expand_math_compound_token(tok: &str) -> String {
     }
     tok.to_string()
 }
+
+/// 고유어 수사(관형형, 단위 앞): 1~99. 100 이상/소수는 `None`(한자어로 읽는다).
+pub fn native_korean_before_counter(n: u64) -> Option<String> {
+    if n == 0 || n > 99 {
+        return None;
+    }
+    let tens = ["", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"];
+    let ones = ["", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉"];
+    let (t, o) = ((n / 10) as usize, (n % 10) as usize);
+    if n == 20 {
+        return Some("스무".into());
+    }
+    Some(format!("{}{}", tens[t], ones[o]))
+}
+
+/// 일반 본문 속 아라비아 숫자를 한국어로 읽는다. 고유어 단위(개·명·시·번·스푼 …) 앞은 고유어 수사, 그 외(분·행·열·배·%·단위 없음)는 한자어 수사.
+/// 예: `5스푼`→`다섯 스푼`, `2행`→`이 행`, `12시 10분`→`열두 시 십 분`, `8이라고`→`팔이라고`, `1,000원`→`천 원`.
+pub fn normalize_plain_numbers_ko(text: &str) -> String {
+    use once_cell::sync::Lazy;
+    use regex::Regex;
+    static RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?)(%|퍼센트|개월|시간|번째|번|개|명|마리|조각|컵|스푼|잔|병|권|송이|그루|살|가지|대|켤레|채|곳|통|시|분|초|행|열|배|년|월|일|원|점|도|층|호|장|쪽|페이지)?").unwrap()
+    });
+    const NATIVE: &[&str] = &["시간", "번째", "번", "개", "명", "마리", "조각", "컵", "스푼", "잔", "병", "권", "송이", "그루", "살", "가지", "대", "켤레", "채", "곳", "통", "시"];
+    RE.replace_all(text, |c: &regex::Captures| {
+        let int: u64 = c[1].replace(',', "").parse().unwrap_or(0);
+        let unit = c.get(4).map(|m| m.as_str());
+        if let Some(frac) = c.get(2) {
+            let digits: String = frac.as_str()[1..].chars().map(|d| ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"][d.to_digit(10).unwrap() as usize]).collect();
+            let u = unit.map(|u| if u == "%" { " 퍼센트".to_string() } else { format!(" {u}") }).unwrap_or_default();
+            return format!("{} 점 {}{}", korean_sino_number(int), digits, u);
+        }
+        match unit {
+            Some("%") => format!("{} 퍼센트", korean_sino_number(int)),
+            Some(u) if NATIVE.contains(&u) => match native_korean_before_counter(int) {
+                Some(n) => format!("{n} {u}"),
+                None => format!("{} {u}", korean_sino_number(int)),
+            },
+            Some(u) => format!("{} {u}", korean_sino_number(int)),
+            None => korean_sino_number(int),
+        }
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod plain_number_tests {
+    use super::*;
+    #[test]
+    fn native_counters_sino_units_and_particles() {
+        let f = normalize_plain_numbers_ko;
+        assert_eq!(f("시리얼 5스푼, 달걀 2개, 베이컨 4조각, 오렌지주스 1컵"), "시리얼 다섯 스푼, 달걀 두 개, 베이컨 네 조각, 오렌지주스 한 컵");
+        assert_eq!(f("2행 3열의 행렬"), "이 행 삼 열의 행렬");
+        assert_eq!(f("12시 10분"), "열두 시 십 분");
+        assert_eq!(f("똥의 묽기는 8이라고"), "똥의 묽기는 팔이라고");
+        assert_eq!(f("1,000원 20명 3.5%"), "천 원 스무 명 삼 점 오 퍼센트");
+        assert_eq!(f("3개월 2시간 100개"), "삼 개월 두 시간 백 개");
+    }
+}

@@ -90,6 +90,7 @@ pub fn build_triple_text(raw: &str, verbosity: MathVerbosity) -> TripleText {
         if trail.is_empty() { math_kor } else { format!("{}{}", math_kor, fix_korean_postposition(&math_kor, trail)) }
     }).to_string();
 
+    let spoken = ab_math::normalize_plain_numbers_ko(&spoken);
     TripleText {
         display_text: raw.to_string(),
         tts_input_text: spoken.clone(),
