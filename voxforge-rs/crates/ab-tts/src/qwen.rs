@@ -32,9 +32,19 @@ pub fn lang_name(code: &str) -> &'static str {
 }
 
 impl QwenCliEngine {
+    /// 12Hz 코드 프레임 상한: 한국어 낭독은 글자당 ≈2.4프레임. 폭주 생성(무한 반복) 방지용으로 2배+여유.
+    pub fn max_frames(text: &str) -> usize {
+        text.chars().count() * 5 + 40
+    }
+
+    /// 호출 제한 시간: 모델 로드 ≈90s + 글자당 3s(RTF≈6 기준 여유).
+    pub fn timeout_for(text: &str) -> std::time::Duration {
+        std::time::Duration::from_secs(90 + 3 * text.chars().count() as u64)
+    }
+
     /// 테스트 가능하도록 분리된 인자 조립. `ref_txt`는 클로닝 시 참조 대본이 담긴 파일 경로.
     pub fn build_args(&self, req: &SynthRequest, out: &std::path::Path, ref_txt: Option<&std::path::Path>) -> Vec<String> {
-        let mut a: Vec<String> = vec!["--model".into(), self.talker.to_string_lossy().into(), "--codec".into(), self.codec.to_string_lossy().into(), "--lang".into(), lang_name(&req.lang).into(), "--seed".into(), req.seed.to_string(), "--temp".into(), format!("{:.2}", req.temperature), "-o".into(), out.to_string_lossy().into()];
+        let mut a: Vec<String> = vec!["--model".into(), self.talker.to_string_lossy().into(), "--codec".into(), self.codec.to_string_lossy().into(), "--lang".into(), lang_name(&req.lang).into(), "--seed".into(), req.seed.to_string(), "--temp".into(), format!("{:.2}", req.temperature), "--max-new".into(), Self::max_frames(&req.text).to_string(), "-o".into(), out.to_string_lossy().into()];
         if let (Some(wav), Some(txt)) = (&req.anchor_wav_path, ref_txt) {
             a.extend(["--ref-wav".into(), wav.clone(), "--ref-text".into(), txt.to_string_lossy().into()]);
         } else if let Some(v) = &req.preset_voice {
@@ -73,9 +83,21 @@ impl TtsEngine for QwenCliEngine {
         let (bin, text) = (self.bin.clone(), req.text.clone());
         let ld = std::env::join_paths(self.lib_dirs.iter().cloned().chain(std::env::var_os("LD_LIBRARY_PATH").into_iter().flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>())))?;
         let res = tokio::task::spawn_blocking(move || -> Result<std::process::Output> {
-            let mut child = std::process::Command::new(bin).args(args).env("LD_LIBRARY_PATH", ld).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+            let limit = QwenCliEngine::timeout_for(&text);
+            let mut child = std::process::Command::new(bin).args(args).env("LD_LIBRARY_PATH", ld).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
             child.stdin.take().unwrap().write_all(text.as_bytes())?;
-            Ok(child.wait_with_output()?)
+            let t0 = std::time::Instant::now();
+            loop {
+                if child.try_wait()?.is_some() {
+                    return Ok(child.wait_with_output()?);
+                }
+                if t0.elapsed() > limit {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    bail!("qwen-tts 시간 초과({limit:?}) — 프로세스 종료");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
         })
         .await??;
         if !res.status.success() {

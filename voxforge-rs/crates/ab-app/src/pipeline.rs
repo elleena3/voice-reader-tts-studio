@@ -230,7 +230,14 @@ async fn synth_and_verify(
                 text: part.clone(), lang: row.lang.clone(), anchor_wav_path: None, anchor_transcript: None, preset_voice: voices.get(&row.speaker_id).cloned(),
                 emotion: emo, seed: 1000 + attempt as u64 * 17 + pi as u64, temperature: temp,
             };
-            let audio = engine.synthesize(&req).await?;
+            // 엔진 오류(타임아웃/프로세스 실패)는 빌드를 중단하지 않고 해당 시도의 실패로 취급 → 재시도/격리 경로로
+            let audio = match engine.synthesize(&req).await {
+                Ok(a) => a,
+                Err(e) => {
+                    verdicts.push(VerificationVerdict::Fail { cer: None, speaker_sim: None, reason: format!("합성 오류: {e}") });
+                    continue;
+                }
+            };
             let mut s24 = if audio.sample_rate == INTERNAL_SR { audio.samples } else { resample_mono(&audio.samples, audio.sample_rate, INTERNAL_SR)? };
             apply_cosine_fade(&mut s24, INTERNAL_SR, 10);
             let s16 = resample_mono(&s24, INTERNAL_SR, VERIFIER_SR)?;
