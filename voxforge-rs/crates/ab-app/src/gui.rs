@@ -915,6 +915,19 @@ pub fn extract_flat(zip_path: &Path, dest: &Path) -> Result<usize> {
 }
 
 /// 최신 llama.cpp 릴리스에서 Windows CPU(x64) 압축 파일을 찾는다. 파일 이름에 빌드 번호가 들어 있어 실행 시점에 조회한다.
+/// 릴리스 피드(Atom)에서 최근 태그(b1234 형식)를 최신순으로 뽑는다.
+pub fn llama_tags_from_atom(xml: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let key = "/releases/tag/";
+    let mut rest = xml;
+    while let Some(i) = rest.find(key) {
+        rest = &rest[i + key.len()..];
+        let tag: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect();
+        if tag.len() >= 2 && tag.starts_with('b') && tag[1..].chars().all(|c| c.is_ascii_digit()) && !out.contains(&tag) { out.push(tag); }
+    }
+    out
+}
+
 pub fn pick_llama_asset(release: &Value) -> Option<(String, String)> {
     // 릴리스 파일 이름 규칙은 바뀐 적이 있다(…win-avx2-x64.zip → …win-cpu-x64.zip). CPU용 Windows x64 zip 중 가장 무난한 것을 점수로 고른다.
     let mut best: Option<(i32, String, String)> = None;
@@ -944,27 +957,32 @@ async fn engine_download(State(app): State<App>, AxPath(id): AxPath<String>) -> 
         let cancel = app2.downloads.lock().unwrap().get("engine:llama_server").unwrap().cancel.clone();
         let a3 = app2.clone();
         let r = tokio::task::spawn_blocking(move || -> Result<bool> {
-            // 1) 릴리스 API로 최근 릴리스에서 찾기. 2) 안 되면 태그 없이 항상 최신을 가리키는 고정 주소(latest/download)로 받기.
-            //    (현재 llama.cpp CI는 Windows CPU용 파일을 `llama-bin-win-cpu-x64.zip`으로 올린다 — 릴리스 워크플로로 확인)
-            let mut why = String::new();
+            // llama.cpp 릴리스 파일 이름은 `llama-<태그>-bin-win-cpu-x64.zip` (릴리스 게시 워크플로가 태그를 붙인다).
+            // 방금 만들어진 릴리스는 파일이 아직 없을 수 있어서, 공개 피드(releases.atom)의 최근 태그를 차례로 시험한다.
+            // 피드는 API 호출 제한을 받지 않는다. 릴리스 API는 피드가 안 될 때만 쓴다.
+            let mut tags: Vec<String> = vec![];
+            let atom = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "https://github.com/ggml-org/llama.cpp/releases.atom"]).output();
+            if let Ok(o) = &atom { if o.status.success() { tags = llama_tags_from_atom(&String::from_utf8_lossy(&o.stdout)); } }
             let mut found: Option<(String, String)> = None;
-            let api = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"]).output().context("curl 실행 실패")?;
-            if api.status.success() {
-                if let Ok(rels) = serde_json::from_slice::<Value>(&api.stdout) {
-                    let list: Vec<Value> = match rels { Value::Array(v) => v, other => vec![other] };
-                    let mut seen = vec![];
-                    for r in &list {
-                        if r["draft"].as_bool() == Some(true) || r["prerelease"].as_bool() == Some(true) { continue; }
-                        if let Some(x) = pick_llama_asset(r) { found = Some(x); break; }
-                        seen.push(format!("{}({}개 파일)", r["tag_name"].as_str().unwrap_or("?"), r["assets"].as_array().map_or(0, |a| a.len())));
+            let mut tried = vec![];
+            for tag in tags.iter().take(6) {
+                let name = format!("llama-{tag}-bin-win-cpu-x64.zip");
+                let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}");
+                set_dl(&a3, "engine:llama_server", |d| d.message = format!("{tag} 확인 중"));
+                let ok = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsIL", "--max-time", "20", "-o", "NUL", &url]).status().map(|s| s.success()).unwrap_or(false);
+                tried.push(tag.clone());
+                if ok { found = Some((name, url)); break; }
+            }
+            if found.is_none() {
+                // 대체: 릴리스 API (이름 규칙이 바뀌어도 찾을 수 있게 점수로 고른다)
+                let api = { use ab_core::proc::Quiet; std::process::Command::new("curl").quiet() }.args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8"]).output().context("curl 실행 실패")?;
+                if api.status.success() {
+                    if let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(&api.stdout) {
+                        for r in &list { if let Some(x) = pick_llama_asset(r) { found = Some(x); break; } }
                     }
-                    if found.is_none() { why = format!("릴리스 목록에 Windows 파일 없음: [{}]", seen.join(", ")); }
-                } else { why = "릴리스 목록 형식을 읽지 못함".into(); }
-            } else { why = format!("릴리스 목록 조회 실패: {}", String::from_utf8_lossy(&api.stderr).trim()); }
-            let (name, url) = found.unwrap_or_else(|| {
-                set_dl(&a3, "engine:llama_server", |d| d.message = format!("고정 주소로 받는 중 ({why})"));
-                ("llama-bin-win-cpu-x64.zip".to_string(), "https://github.com/ggml-org/llama.cpp/releases/latest/download/llama-bin-win-cpu-x64.zip".to_string())
-            });
+                }
+            }
+            let (name, url) = found.with_context(|| format!("Windows용 llama-server 파일을 찾지 못했어요. 시험한 릴리스: [{}] (인터넷 연결이나 방화벽을 확인해 주세요)", tried.join(", ")))?;
             set_dl(&a3, "engine:llama_server", |d| d.message = format!("{name} 받는 중"));
             let zip_part = bin_dir().join("llama.zip.part");
             if !download_file(&url, &zip_part, &cancel, |cur| set_dl(&a3, "engine:llama_server", |d| { d.done = cur; d.total = 0; }))? { return Ok(false); }
@@ -1291,6 +1309,12 @@ mod tests {
         assert!(std::fs::metadata(out.join("ffmpeg.exe")).unwrap().len() > 10_000_000);
         let _ = std::fs::remove_dir_all(&out);
     }
+    #[test]
+    fn llama_tags_parse_from_feed() {
+        let xml = r#"<feed><entry><link href="https://github.com/ggml-org/llama.cpp/releases/tag/b9100"/></entry><entry><link href="https://github.com/ggml-org/llama.cpp/releases/tag/b9099"/></entry><entry><link href="https://github.com/ggml-org/llama.cpp/releases/tag/b9100"/></entry><entry><link href="https://github.com/ggml-org/llama.cpp/releases/tag/nightly"/></entry></feed>"#;
+        assert_eq!(llama_tags_from_atom(xml), vec!["b9100", "b9099"]);
+    }
+
     #[test]
     fn llama_asset_picker_prefers_plain_cpu_x64_zip() {
         let rel = json!({"assets": [
