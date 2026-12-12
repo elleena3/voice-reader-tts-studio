@@ -20,6 +20,9 @@ pub struct AudioBuffer {
     pub sample_rate: u32,
 }
 
+#[cfg(feature = "onnx")]
+pub mod supertonic;
+
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     fn model_id(&self) -> &str;

@@ -10,7 +10,13 @@ ab-math.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
+ab-tts = { workspace = true, optional = true }
+ort = { workspace = true, optional = true }
+
+[features]
+onnx = ["dep:ab-tts", "dep:ort", "ab-tts/onnx"]
 
 [dev-dependencies]
 tokio.workspace = true
 async-trait.workspace = true
+ab-audio.workspace = true

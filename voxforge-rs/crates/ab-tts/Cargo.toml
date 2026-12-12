@@ -8,6 +8,16 @@ license.workspace = true
 ab-core.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ort = { workspace = true, optional = true }
+
+[features]
+# 실제 ONNX 백엔드(Supertonic). ONNX Runtime 공유 라이브러리는 ORT_DYLIB_PATH로 런타임에 로드(load-dynamic).
+onnx = ["dep:ort"]
 
 [dev-dependencies]
-tokio.workspace = true
+
+[[example]]
+name = "st3_demo"
+required-features = ["onnx"]

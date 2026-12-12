@@ -177,3 +177,41 @@ impl SpeakerEmbedder for MockEmbedder {
         Ok(vec![theta.cos(), theta.sin()])
     }
 }
+
+pub mod fbank;
+
+#[cfg(feature = "onnx")]
+pub mod wespeaker {
+    //! 실제 WeSpeaker ResNet34 ONNX 임베더(입력 `input_features[B,T,80]` → `[B,256]`, L2 정규화).
+    use super::*;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    pub struct WeSpeakerEmbedder {
+        session: Arc<Mutex<ort::session::Session>>,
+    }
+
+    impl WeSpeakerEmbedder {
+        /// `ab_tts::supertonic::init_runtime`가 먼저 호출되어 있어야 한다.
+        pub fn load(path: &Path, threads: usize) -> Result<Self> {
+            Ok(Self { session: Arc::new(Mutex::new(ab_tts::supertonic::session(path, threads)?)) })
+        }
+    }
+
+    #[async_trait]
+    impl SpeakerEmbedder for WeSpeakerEmbedder {
+        async fn extract_embedding(&self, pcm_16k: &[f32]) -> Result<Vec<f32>> {
+            let (n, feats) = crate::fbank::fbank_cmn(pcm_16k).ok_or_else(|| anyhow::anyhow!("임베딩에는 최소 25ms 오디오가 필요"))?;
+            let sess = self.session.clone();
+            tokio::task::spawn_blocking(move || -> Result<Vec<f32>> {
+                let t = ort::value::Tensor::from_array(([1usize, n, crate::fbank::N_MELS], feats)).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let mut s = sess.lock().unwrap();
+                let out = s.run(ort::inputs! {"input_features" => t}).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let (_, d) = out[0].try_extract_tensor::<f32>().map_err(|e| anyhow::anyhow!("{e}"))?;
+                let norm = d.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+                Ok(d.iter().map(|x| x / norm).collect())
+            })
+            .await?
+        }
+    }
+}
