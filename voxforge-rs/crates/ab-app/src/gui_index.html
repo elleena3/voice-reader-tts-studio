@@ -27,6 +27,7 @@ textarea{width:100%;min-height:70px}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 .pill.ok{background:#e6f7ee}.pill.warn{background:#fff4de}.pill.bad{background:#fde8e6}
 .bar{height:12px;background:#e8ebf3;border-radius:7px;overflow:hidden;margin:10px 0}.bar>i{display:block;height:100%;background:var(--pri);width:0;transition:width .3s}
+.tbl{width:100%;border-collapse:collapse}.tbl th,.tbl td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
 .hide{display:none!important}
 .stepper{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
 .step{flex:1;min-width:130px;padding:10px 12px;border-radius:14px;background:#fff;border:1.5px solid var(--line);cursor:pointer;text-align:center;font-weight:600;font-size:14px}
@@ -53,11 +54,15 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d2433;color:#fff;padding:11px 20px;border-radius:12px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:80vw;z-index:50}
 #toast.show{opacity:.96}
 .banner{background:#fff7e6;border:1px solid #ffd591;border-radius:12px;padding:10px 14px;margin-bottom:16px}
+.mc{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0;background:#fff}
+.mc h3{margin:0 0 4px;font-size:17px}.mc .meta{font-size:13px;color:var(--mute);margin-top:6px}
+.mc .info{font-size:14px;margin:3px 0}.mc.rec{border-color:#7c93f5;box-shadow:0 0 0 3px #eef2ff}
+.pill.good{background:#e6f7ee;color:var(--ok)}.pill.slow{background:#fff4de;color:var(--warn)}.pill.low{background:#fde8e6;color:var(--bad)}.pill.rec{background:#4263eb;color:#fff}.pill.dim{background:#eceff5;color:var(--mute)}
 .split{display:grid;grid-template-columns:1.2fr 1fr;gap:16px}@media(max-width:860px){.split{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button></header>
+<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button><button class="sec" onclick="showModels()">🧩 모델</button></header>
 <main>
 <div id="updateBanner" class="banner hide"><div class="row"><div class="grow">🔔 새 버전 <b id="updVer"></b> 이(가) 있습니다.</div><button class="small" onclick="installUpdate()">지금 업데이트</button></div></div>
 
@@ -67,7 +72,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
   <ol style="padding-left:20px;margin:8px 0">
     <li id="stModel"></li><li id="stFfmpeg"></li><li id="stAsr"></li>
   </ol>
-  <div id="dlBox" class="hide"><div class="bar"><i id="dlBar"></i></div><div class="mute" id="dlMsg"></div></div>
+  <div class="mute">더 많은 모델은 위쪽 <b>🧩 모델</b> 메뉴에서 받고 비교해 볼 수 있어요.</div>
 </section>
 
 <!-- 홈 = 1단계 책 넣기 -->
@@ -80,6 +85,30 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
     <div id="newForm" class="row hide" style="margin-top:12px"><input type="text" id="newName" class="grow" placeholder="책 이름"><button id="btnCreate" onclick="createProject()">시작하기</button></div>
   </div>
   <div class="card"><h2>📚 내 책</h2><div id="projList" class="mute">아직 없어요.</div></div>
+</section>
+
+<!-- 모델 관리자 -->
+<section id="models" class="hide">
+  <div class="card">
+    <h2>🧩 모델 관리자</h2>
+    <div class="mute" id="hwLine">내 컴퓨터를 확인하는 중...</div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnRec" onclick="dlSet('recommended')">⭐ 추천 모델 모두 받기</button>
+      <button class="sec" onclick="dlSet('all')">📦 전부 받기 (도전하는 사람용)</button>
+      <button class="sec" onclick="refreshCatalog()">🔄 카탈로그 갱신</button><span class="mute" id="catInfo"></span>
+    </div>
+    <div class="mute" style="margin-top:8px">모든 모델은 컴퓨터 성능과 상관없이 받아서 써 볼 수 있어요. ⭐추천과 색깔 배지는 <b>내 컴퓨터 기준의 참고용</b>이에요. (실행 엔진이 이 PC에 없는 모델은 받아도 쓸 수 없어서 받기를 막아 두었어요.)</div>
+  </div>
+  <div class="card" id="cmpCard">
+    <h2>🎧 목소리 비교해 보기</h2>
+    <div class="mute">같은 문장을 여러 목소리·품질로 만들어서 귀로 비교해요. (음성 합성 모델 Supertonic-3 필요)</div>
+    <textarea id="cmpText" rows="2" style="width:100%;margin-top:8px">안녕하세요. 오늘은 날씨가 참 맑고 바람이 시원하네요.</textarea>
+    <div class="row" style="margin-top:8px"><span id="cmpVars" class="row"></span><button class="sec small" onclick="cmpAdd()">＋ 조합 추가</button><button onclick="cmpRun()" id="btnCmp">▶ 비교하기</button>
+      <label class="mute"><input type="checkbox" id="cmpBlind"> 🙈 이름 가리고 듣기 (블라인드)</label></div>
+    <div id="cmpOut" style="margin-top:10px"></div>
+  </div>
+  <div id="modelCats"></div>
+  <div class="card"><h2>⚙ 실행 엔진 <span class="mute" style="font-weight:400">— 모델을 돌리는 프로그램</span></h2><div id="engines"></div></div>
 </section>
 
 <!-- 프로젝트 -->
@@ -98,7 +127,13 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
       <h2>2. 대사와 해설 나누기</h2>
       <div class="mute">따옴표(" ")로 된 말은 “대사”로, 나머지는 “해설”로 나눠요. AI 없이도 바로 돼요.</div>
       <div class="row" style="margin-top:10px"><button id="btnSplit" onclick="doSplit()">✂ 대사 / 해설 나누기</button><span class="mute" id="splitInfo"></span></div>
-      <div class="mute" style="margin-top:10px">🤖 <b>AI가 대사 주인을 자동으로 찾아 주기</b>는 큰 AI 모델(약 5GB)과 실행 엔진이 필요해서 이 버전의 화면에는 아직 없어요. 지금은 아래에서 직접 정할 수 있어요.</div>
+      <div id="aiBox" style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)">
+        <b>🤖 AI가 대사 주인을 자동으로 찾아 주기</b>
+        <div class="mute">큰 AI가 책을 읽고 누가 말하는지, 남자인지 여자인지 정해 줘요. 시간이 오래 걸려요(큰 책은 수십 분). 결과는 꼭 확인해 주세요.</div>
+        <div id="aiReady" class="row" style="margin-top:8px"><select id="aiModel"></select><button id="btnAi" onclick="doAnalyze()">🤖 AI가 찾아 주기</button></div>
+        <div id="aiMissing" class="hide mute"></div>
+        <div id="aiJob" class="hide"><div class="bar"><i style="width:35%"></i></div><div class="mute" id="aiMsg"></div></div>
+      </div>
     </div>
     <div class="card">
       <h2>3. 등장인물과 목소리</h2>
@@ -197,7 +232,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 <div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
-let env=null,cur=null,pendingFile=null,lastJobState=null,step=2,proj=null,chars=[],tl=null,sel=new Set(),lastSel=null,playId=null;
+let dlActive=false,modelsOpen=false,env=null,cur=null,pendingFile=null,lastJobState=null,step=2,proj=null,chars=[],tl=null,sel=new Set(),lastSel=null,playId=null;
 const STEPS=['책 넣기','목소리 정하기','소리 만들기','듣고 고치기','완성하기'];
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),4200)}
 async function api(path,opt){const r=await fetch(path,opt);let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||('요청 실패 '+r.status));return j}
@@ -210,8 +245,11 @@ const fmt=ms=>{const s=Math.round(ms/1000);return Math.floor(s/60)+':'+String(s%
 async function loadEnv(){
   env=await api('/api/env');$('ver').textContent='v'+env.version;
   $('setup').classList.toggle('hide',env.tts_ready&&env.ffmpeg);
-  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':`<span class="bad">✘</span> 음성 모델이 없어요 (약 ${env.models_total_mb}MB, 인터넷 필요) <button class="small" onclick="dlModels()">내려받기</button>`;
-  $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 준비됨 (MP3·속도 변경에 필요)':`<span class="bad">✘</span> <b>ffmpeg</b>가 필요해요 (약 180MB) <button class="small" onclick="dlFfmpeg()">내려받기</button>`;
+  const dlTxt=(d,btn)=>d&&(d.state==='running'||d.state==='queued')?` <span class="mute">받는 중 ${d.total?Math.round(100*d.done/d.total):0}%</span> <button class="small danger" onclick="${btn}">멈춤</button>`:d&&d.state==='error'?` <span class="bad">${esc(d.message)}</span>`:'';
+  const dM=env.downloads.supertonic3,dF=env.downloads['engine:ffmpeg'];const busyM=dM&&(dM.state==='running'||dM.state==='queued'),busyF=dF&&dF.state==='running';
+  $('stModel').innerHTML=env.tts_ready?'<span class="ok">✔</span> 음성 모델 준비됨':`<span class="bad">✘</span> 음성 모델이 없어요 (약 ${env.models_total_mb}MB, 인터넷 필요) ${busyM?'':'<button class="small" onclick="dlModels()">내려받기</button>'}${dlTxt(dM,"cancelDl(\'supertonic3\')")}`;
+  $('stFfmpeg').innerHTML=env.ffmpeg?'<span class="ok">✔</span> ffmpeg 준비됨 (MP3·속도 변경에 필요)':`<span class="bad">✘</span> <b>ffmpeg</b>가 필요해요 (약 180MB) ${busyF?'':'<button class="small" onclick="dlFfmpeg()">내려받기</button>'}${dlTxt(dF,"cancelDl(\'engine:ffmpeg\')")}`;
+  dlActive=!!(busyM||busyF);
   $('stAsr').innerHTML=env.asr?'<span class="ok">✔</span> AI 받아쓰기 검사기 있음 (읽은 소리를 글과 자동 비교)':'<span class="warn">△</span> AI 받아쓰기 검사기가 아직 없어요 → 소리 신호만 검사하고, 글과 같은지는 비교하지 못해요';
   $('asrNote').textContent=env.asr?'':'※ 받아쓰기 비교 없이 만들어요. “통과”는 무음·끊김 같은 소리 신호 검사만 통과했다는 뜻이에요. 4단계에서 직접 들어 보세요.';
   $('voice').innerHTML=env.voices.map(v=>`<option value="${v.id}">${v.label} (${v.id})</option>`).join('');
@@ -223,7 +261,7 @@ async function loadEnv(){
 $('voice').addEventListener('change',e=>localStorage.setItem('voice',e.target.value));
 
 /* ---------- 홈 ---------- */
-function goHome(){cur=null;$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
+function goHome(){cur=null;modelsOpen=false;$('models').classList.add('hide');$('proj').classList.add('hide');$('home').classList.remove('hide');loadProjects()}
 async function loadProjects(){const {projects}=await api('/api/projects');
   $('projList').innerHTML=projects.length?projects.map(p=>`<div class="proj" onclick="openProject(decodeURIComponent('${encodeURIComponent(p.name)}'))"><b class="grow">${esc(p.name)}</b>${p.exported?'<span class="pill ok">완성</span>':''}<span>›</span></div>`).join(''):'아직 없어요. 위에서 책 파일을 골라 보세요!'}
 const drop=$('drop');
@@ -240,10 +278,10 @@ async function createProject(){if(!pendingFile)return;const name=$('newName').va
   catch(e){toast(e.message)}finally{$('btnCreate').disabled=false;$('btnCreate').textContent='시작하기'}}
 
 /* ---------- 프로젝트/스텝 ---------- */
-async function openProject(name){cur=name;$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
+async function openProject(name){cur=name;modelsOpen=false;$('models').classList.add('hide');$('home').classList.add('hide');$('proj').classList.remove('hide');await refreshProject();
   const c=proj.counts;goStep((c.Passed||0)+(c.Warning||0)>0?4:2)}
 function goStep(n){step=n;[2,3,4,5].forEach(i=>$('s'+i).classList.toggle('hide',i!==n));renderStepper();
-  if(n===2){loadChars();loadDialogue()}if(n===3)renderBuildSummary();if(n===4)loadTimeline();if(n===5)renderFinal()}
+  if(n===2){renderAi();loadChars();loadDialogue()}if(n===3)renderBuildSummary();if(n===4)loadTimeline();if(n===5)renderFinal()}
 function renderStepper(){$('stepper').innerHTML=STEPS.map((s,i)=>{const n=i+1;const cls=n===step?'on':(n<step?'done':'');return `<div class="step ${cls}" onclick="${n===1?'goHome()':'goStep('+n+')'}"><span class="n">${n<step?'✓':n}</span>${s}</div>`}).join('')}
 async function refreshProject(){if(!cur)return;proj=await api(P());const c=proj.counts,done=(c.Passed||0)+(c.Warning||0);
   $('pName').textContent=proj.name;$('pStat').textContent=proj.mp3?'MP3 완성':(done===proj.chunks&&proj.chunks?'소리 완성':'작업 중');
@@ -261,6 +299,12 @@ async function addChar(){const name=$('cName').value.trim();if(!name){toast('이
   const g=$('cGender').value,voice=suggestVoice(g);
   try{await post(P()+'/characters',{name,gender:g,age:$('cAge').value,mood:$('cMood').value,voice});$('cName').value='';$('cMood').value='';toast(name+' 추가! 추천 목소리: '+voice);await loadChars();loadDialogue()}catch(e){toast(e.message)}}
 function suggestVoice(g){const used=new Set(chars.map(c=>c.voice).concat([$('voice').value]));const pool=env.voices.map(v=>v.id).filter(v=>g==='female'?v[0]==='F':g==='male'?v[0]==='M':true);return pool.find(v=>!used.has(v))||pool[0]}
+function renderAi(){const ok=env.llms.filter(l=>l.installed);const ready=env.llama_ready&&ok.length;
+  $('aiReady').classList.toggle('hide',!ready);$('aiMissing').classList.toggle('hide',!!ready);
+  $('aiModel').innerHTML=ok.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('');if(ok.some(l=>l.id==='qwen35_9b'))$('aiModel').value='qwen35_9b';
+  if(!ready)$('aiMissing').innerHTML='AI 자동 분석에는 <b>AI 모델</b>(약 5GB)과 <b>실행 엔진(llama-server)</b>이 필요해요. '+(env.llama_ready?'':'(엔진 없음) ')+(ok.length?'':'(모델 없음) ')+'<button class="small sec" onclick="showModels()">🧩 모델 받으러 가기</button>'}
+async function doAnalyze(){if(!confirm('AI가 책 전체를 읽어요. 시간이 오래 걸릴 수 있어요. 시작할까요?\n(이미 나눈 문장은 새로 나뉘고, 직접 정한 대사 주인은 초기화돼요)'))return;
+  try{await api(`${P()}/analyze?model=${$('aiModel').value}`,{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
 async function doSplit(){$('btnSplit').disabled=true;$('btnSplit').textContent='나누는 중...';try{const r=await post(P()+'/split');$('splitInfo').textContent=`${r.chunks}개 문장으로 나눴어요`;await refreshProject();await loadChars();await loadDialogue()}catch(e){toast(e.message)}finally{$('btnSplit').disabled=false;$('btnSplit').textContent='✂ 대사 / 해설 나누기'}}
 async function loadDialogue(){const r=await api(P()+'/dialogue');$('dlgCard').classList.toggle('hide',!r.lines.length);$('dlgCount').textContent=r.total+'개';
   const opts=sp=>chars.filter(c=>c.id!=='narrator').map(c=>`<option value="${c.id}" ${c.id===sp?'selected':''}>${c.id==='__ambiguous__'?'(아직 몰라요)':esc(c.name)}</option>`).join('');
@@ -334,24 +378,83 @@ async function startMp3(){try{await post(P()+'/export-mp3',{bitrate_kbps:+$('mp3
 async function startM4b(){try{await api(P()+'/export',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
 
 /* ---------- 공통 ---------- */
-async function dlModels(){try{await api('/api/models/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
-async function dlFfmpeg(){try{await api('/api/ffmpeg/download',{method:'POST'});lastJobState='running'}catch(e){toast(e.message)}}
+async function dlModels(){try{await api('/api/models/supertonic3/download',{method:'POST'});dlActive=true;loadEnv()}catch(e){toast(e.message)}}
+async function dlFfmpeg(){try{await api('/api/engines/ffmpeg/download',{method:'POST'});dlActive=true;loadEnv()}catch(e){toast(e.message)}}
+async function cancelDl(id){await api('/api/models/'+encodeURIComponent(id)+'/cancel',{method:'POST'});loadEnv()}
+
+/* ---------- 모델 관리자 ---------- */
+let M=null;
+
+const VOICES=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5'];let cmpV=[['F2',5],['M2',5]];
+function cmpDraw(){$('cmpVars').innerHTML=cmpV.map((v,i)=>`<span class="pill dim"><select onchange="cmpV[${i}][0]=this.value">${VOICES.map(x=>`<option ${x===v[0]?'selected':''}>${x}</option>`).join('')}</select> 품질 <input type="number" min="2" max="12" value="${v[1]}" style="width:52px" onchange="cmpV[${i}][1]=+this.value"> <a href="#" onclick="cmpV.splice(${i},1);cmpDraw();return false">✕</a></span>`).join(' ')}
+function cmpAdd(){if(cmpV.length>=6)return toast('최대 6개예요');cmpV.push(['F1',5]);cmpDraw()}
+async function cmpRun(){const b=$('btnCmp');b.disabled=true;b.textContent='만드는 중...';$('cmpOut').textContent='';
+  try{const r=await api('/api/compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('cmpText').value,variants:cmpV})});
+    const blind=$('cmpBlind').checked;const order=r.rows.map((x,i)=>i);if(blind)order.sort(()=>Math.random()-.5);
+    $('cmpOut').innerHTML='<table class="tbl"><tr><th>'+(blind?'후보':'목소리')+'</th>'+(blind?'':'<th>품질</th><th>걸린 시간</th><th>소리 길이</th><th>속도(RTF)</th>')+'<th>듣기</th></tr>'+order.map((k,n)=>{const x=r.rows[k];return `<tr><td>${blind?String.fromCharCode(65+n):esc(x.voice)}</td>`+(blind?'':`<td>${x.steps}</td><td>${x.secs.toFixed(1)}초</td><td>${x.dur.toFixed(1)}초</td><td>${x.rtf.toFixed(2)}</td>`)+`<td><audio controls src="${x.audio}?v=${Date.now()}"></audio></td></tr>`}).join('')+'</table>'+
+      (blind?'<div style="margin-top:8px"><button class="sec small" onclick="cmpReveal()">정답 보기</button></div>':'')+'<div class="mute">'+esc(r.note)+'</div>';window._cmpRows=r.rows;window._cmpOrder=order}
+  catch(e){$('cmpOut').innerHTML='<span class="bad">❌ '+esc(e.message)+'</span>'}finally{b.disabled=false;b.textContent='▶ 비교하기'}}
+function cmpReveal(){const t=document.querySelector('#cmpOut table');[...t.rows].slice(1).forEach((tr,n)=>{const x=window._cmpRows[window._cmpOrder[n]];tr.cells[0].textContent+=' = '+x.voice+' (품질 '+x.steps+', RTF '+x.rtf.toFixed(2)+')'})}
+cmpDraw();
+function showModels(){cur=null;modelsOpen=true;$('home').classList.add('hide');$('proj').classList.add('hide');$('models').classList.remove('hide');loadModels()}
+const FIT={good:['내 PC에 맞음','good'],slow:['느릴 수 있음','slow'],low:['메모리 부족 위험','low']};
+const gb=mb=>mb>=1000?(mb/1000).toFixed(1)+'GB':mb+'MB';
+async function loadModels(){M=await api('/api/models');const h=M.hardware;
+  $('hwLine').innerHTML=`💻 내 컴퓨터: 메모리 <b>${h.ram_total_gb.toFixed(0)}GB</b> (지금 쓸 수 있는 ${h.ram_free_gb.toFixed(1)}GB) · CPU ${h.cores}코어${h.avx2?' · AVX2 지원':' · AVX2 없음(AI가 느려요)'} · 저장 공간 ${h.disk_free_gb.toFixed(0)}GB 남음`;
+  $('catInfo').textContent='카탈로그 '+M.updated;
+  const recMb=M.entries.filter(e=>e.recommended&&!e.installed&&e.engine_state!=='missing').reduce((a,e)=>a+e.size_mb,0);
+  $('btnRec').textContent='⭐ 추천 모델 모두 받기'+(recMb?` (${gb(recMb)})`:' (모두 받았어요)');$('btnRec').disabled=!recMb;
+  $('modelCats').innerHTML=M.categories.map(c=>`<div class="card"><h2>${c.name}</h2><div class="mute">${c.what}</div>${M.entries.filter(e=>e.category===c.id).map(entryCard).join('')}</div>`).join('');
+  $('engines').innerHTML=M.engines.map(engCard).join('')}
+function entryCard(e){const f=FIT[e.fit],d=e.dl,busy=d&&(d.state==='running'||d.state==='queued');
+  const eng=e.engine_state;let status,btns='';
+  if(e.installed)status=eng==='ready'?'<span class="pill ok">✔ 설치됨 · 바로 쓸 수 있어요</span>':'<span class="pill warn">✔ 설치됨 · 실행 엔진이 필요해요</span>';
+  else if(busy)status=`<span class="pill">받는 중 ${d.total?Math.round(100*d.done/d.total):0}%</span>`;
+  else status='<span class="pill dim">아직 안 받았어요</span>';
+  if(busy)btns=`<div class="bar"><i style="width:${d.total?100*d.done/d.total:0}%"></i></div><div class="row"><span class="mute">${esc(d.message)} (${gb(Math.round(d.done/1e6))}/${gb(Math.round(d.total/1e6))})</span><button class="small danger" onclick="cancelDl('${e.id}')">멈춤</button></div>`;
+  else{
+    if(!e.installed){
+      if(eng==='missing')btns='<button disabled>Windows 실행 엔진 준비 중</button> <span class="mute">이 모델을 돌리는 프로그램(qwen-tts / transcribe-cli)의 Windows 버전이 아직 없어서 받아도 쓸 수 없어요.</span>';
+      else btns=`<button onclick="dlOne('${e.id}')">⬇ 받기 (${gb(e.size_mb)})</button>${e.present_mb&&e.present_mb<e.size_mb?` <span class="mute">이어받기 ${gb(e.present_mb)} 완료</span>`:''}`;
+      if(eng==='downloadable'&&e.engine==='llama_server')btns+=' <span class="mute">+ 아래 ‘실행 엔진’에서 llama-server도 필요해요</span>'}
+    else{
+      if(e.tests.length&&eng==='ready'&&['supertonic3','wespeaker'].includes(e.id))btns+=`<button class="sec" onclick="testModel('${e.id}',this)">🧪 테스트</button> `;
+      else if(e.tests.length&&eng!=='ready')btns+='<span class="mute">🧪 테스트는 실행 엔진이 준비되면 할 수 있어요</span> ';
+      btns+=`<button class="sec danger" onclick="delModel('${e.id}')">🗑 삭제</button>`}
+    if(d&&d.state==='error')btns+=`<div class="bad" style="margin-top:6px">${esc(d.message)}</div>`}
+  return `<div class="mc ${e.recommended?'rec':''}"><div class="row"><h3 class="grow">${esc(e.name)}</h3>${e.recommended?'<span class="pill rec">⭐ 추천</span>':''}<span class="pill ${f[1]}">${f[0]}</span>${status}</div>
+  <div class="info">${esc(e.summary)}</div><div class="info">👍 <b>이럴 때</b>: ${esc(e.when)}</div><div class="info">📊 ${esc(e.measured)}</div>
+  <div class="meta">크기 ${gb(e.size_mb)} · 필요 메모리 약 ${e.min_ram_gb}GB 이상 · 라이선스 ${esc(e.license)}</div>
+  <div class="row" style="margin-top:10px">${btns}</div><div class="mute" id="tr_${e.id}">${testOut[e.id]||''}</div></div>`}
+function engCard(g){const d=g.dl,busy=d&&d.state==='running';const st={ready:'<span class="pill ok">✔ 준비됨</span>',downloadable:'<span class="pill dim">없음</span>',missing:'<span class="pill warn">Windows용 준비 중</span>'}[g.state];
+  let b='';if(busy)b=`<span class="mute">${esc(d.message)} ${d.total?Math.round(100*d.done/d.total)+'%':gb(Math.round(d.done/1e6))}</span> <button class="small danger" onclick="cancelDl('engine:${g.id}')">멈춤</button>`;
+  else if(g.state==='downloadable')b=`<button class="sec small" onclick="dlEngine('${g.id}')">⬇ 받기 (약 ${g.size_mb}MB)</button>`;
+  else if(g.state==='missing')b=`<span class="mute">${esc(g.note)}</span>`;
+  if(d&&d.state==='error')b+=`<div class="bad">${esc(d.message)}</div>`;
+  return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div class="grow"><b>${esc(g.name)}</b> ${st}<div class="mute">${esc(g.what)}</div></div><div>${b}</div></div>`}
+async function dlOne(id){try{await api('/api/models/'+id+'/download',{method:'POST'});dlActive=true;loadModels()}catch(e){toast(e.message)}}
+async function dlEngine(id){try{await api('/api/engines/'+id+'/download',{method:'POST'});dlActive=true;loadModels()}catch(e){toast(e.message)}}
+async function dlSet(w){if(w==='all'&&!confirm('쓸 수 있는 모든 모델을 받아요. 용량이 매우 클 수 있어요(수 GB). 계속할까요?'))return;try{const r=await api('/api/models/download-set?which='+w,{method:'POST'});toast(r.queued?r.queued+'개 모델을 차례로 받아요':'받을 모델이 없어요');dlActive=true;loadModels()}catch(e){toast(e.message)}}
+async function delModel(id){if(!confirm('이 모델을 지울까요? 다시 받을 수 있어요.'))return;try{await api('/api/models/'+id+'/delete',{method:'POST'});loadModels();loadEnv()}catch(e){toast(e.message)}}
+async function refreshCatalog(){try{const r=await api('/api/models/refresh',{method:'POST'});toast('카탈로그 '+r.updated+' (모델 '+r.entries+'개)');loadModels()}catch(e){toast(e.message)}}
+const testOut={};
+async function testModel(id,btn){btn.disabled=true;btn.textContent='시험 중...';const out=$('tr_'+id);out.textContent='';testOut[id]='시험 중...';
+  try{const r=await api('/api/models/'+id+'/test',{method:'POST'});testOut[id]='✅ '+esc(r.message)+(r.audio?` <audio controls src="${r.audio}?v=${Date.now()}"></audio>`:'');const o=$('tr_'+id);if(o)o.innerHTML=testOut[id]}
+  catch(e){testOut[id]='<span class="bad">❌ '+esc(e.message)+'</span>';const o=$('tr_'+id);if(o)o.innerHTML=testOut[id]}finally{btn.disabled=false;btn.textContent='🧪 테스트'}}
 async function cancelJob(){await api('/api/job/cancel',{method:'POST'})}
 async function checkUpdate(){try{const u=await api('/api/update');if(u.available){$('updVer').textContent=u.version;$('updateBanner').classList.remove('hide')}}catch(e){}}
 async function installUpdate(){try{await api('/api/update/install',{method:'POST'});toast('내려받는 중... 끝나면 자동으로 설치돼요')}catch(e){toast(e.message)}}
 async function poll(){try{const {job}=await api('/api/job');const running=job&&job.state==='running';const isModel=job&&job.kind==='models';
-  $('dlBox').classList.toggle('hide',!(job&&isModel&&(running||job.state==='error')));
-  if(job&&isModel){$('dlBar').style.width=(job.total?100*job.completed/job.total:0)+'%';$('dlMsg').textContent=job.message+(running&&job.total?` (${job.completed}/${job.total}MB)`:'')}
   const mine=job&&!isModel&&job.kind!=='update'&&job.project===cur;
   const bar=(box,b,m,show)=>{$(box).classList.toggle('hide',!show);if(show){$(b).style.width=(job.total?100*job.completed/job.total:(running?15:100))+'%';$(m).textContent=job.message+(job.total?` (${job.completed}/${job.total})`:'')}};
-  bar('jobBox','jobBar','jobMsg',mine&&job.kind==='build');bar('jobBox5','jobBar5','jobMsg5',mine&&job.kind==='export');
+  bar('jobBox','jobBar','jobMsg',mine&&job.kind==='build');$('aiJob').classList.toggle('hide',!(mine&&job.kind==='analyze'&&running));if(mine&&job.kind==='analyze')$('aiMsg').textContent=job.message;bar('jobBox5','jobBar5','jobMsg5',mine&&job.kind==='export');
   $('btnCancel').classList.toggle('hide',!(running&&job.kind==='build'));
-  ['btnBuild','btnRequeue','btnRedo','btnMp3','btnM4b','btnSplit'].forEach(i=>$(i)&&($(i).disabled=!!running));
+  ['btnBuild','btnRequeue','btnRedo','btnMp3','btnM4b','btnSplit','btnAi'].forEach(i=>$(i)&&($(i).disabled=!!running));
   if(lastJobState==='running'&&job&&job.state!=='running'){
-    toast(job.state==='error'?'앗, 문제가 생겼어요: '+job.message:job.message);await loadEnv();await refreshProject();
+    toast(job.state==='error'?'앗, 문제가 생겼어요: '+job.message:job.message);await loadEnv();await refreshProject();if(job.kind==='analyze'){renderAi();loadChars();loadDialogue()}
     if(job.kind==='edit'&&tl){const keep=[...sel];await loadTimeline(tl.chapter);sel=new Set(keep);renderSents();drawWave();showEditor()}}
   lastJobState=job?job.state:null}catch(e){}}
-setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
+setInterval(()=>{if(dlActive||modelsOpen)(modelsOpen?loadModels():Promise.resolve()).then(()=>dlActive&&loadEnv())},1500);setInterval(poll,1000);setInterval(()=>fetch('/api/ping').catch(()=>{}),5000);fetch('/api/ping');
 (async()=>{await loadEnv();await loadProjects();poll();checkUpdate()})();
 </script>
 </body>

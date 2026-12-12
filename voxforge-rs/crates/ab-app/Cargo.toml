@@ -27,6 +27,7 @@ tracing-subscriber.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hound.workspace = true
+sysinfo.workspace = true
 axum.workspace = true
 zip.workspace = true
 

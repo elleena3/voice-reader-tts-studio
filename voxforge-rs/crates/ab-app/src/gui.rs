@@ -1,5 +1,6 @@
 //! 로컬 웹 UI: `voxforge-gui`(더블클릭) → 127.0.0.1 서버 + 앱 창(Edge `--app`/기본 브라우저).
 //! 외부로 노출하지 않으며(루프백 바인드), 브라우저가 닫히면(핑 중단) 스스로 종료한다.
+use crate::catalog;
 use crate::pipeline::*;
 use ab_core::db::DbHandle;
 use ab_core::events::PipelineEvent;
@@ -22,22 +23,6 @@ use tokio_util::sync::CancellationToken;
 pub const PORT: u16 = 17321;
 const INDEX: &str = include_str!("gui_index.html");
 
-/// Supertonic-3 모델 파일(허깅페이스 `Supertone/supertonic-3`, OpenRAIL-M)과 대략 크기(진행률 표시용).
-const ST3_FILES: &[(&str, u64)] = &[
-    ("config.json", 4_000),
-    ("onnx/tts.json", 8_253),
-    ("onnx/unicode_indexer.json", 277_676),
-    ("onnx/duration_predictor.onnx", 3_700_147),
-    ("onnx/text_encoder.onnx", 36_416_150),
-    ("onnx/vector_estimator.onnx", 256_534_781),
-    ("onnx/vocoder.onnx", 101_424_195),
-    ("voice_styles/F1.json", 292_046), ("voice_styles/F2.json", 292_423), ("voice_styles/F3.json", 290_794),
-    ("voice_styles/F4.json", 291_808), ("voice_styles/F5.json", 291_479), ("voice_styles/M1.json", 291_748),
-    ("voice_styles/M2.json", 292_055), ("voice_styles/M3.json", 290_198), ("voice_styles/M4.json", 291_522),
-    ("voice_styles/M5.json", 291_469),
-];
-const ST3_BASE_URL: &str = "https://huggingface.co/Supertone/supertonic-3/resolve/main/";
-
 const VOICES: &[(&str, &str)] = &[
     ("F1", "여성 1"), ("F2", "여성 2"), ("F3", "여성 3"), ("F4", "여성 4"), ("F5", "여성 5"),
     ("M1", "남성 1"), ("M2", "남성 2"), ("M3", "남성 3"), ("M4", "남성 4"), ("M5", "남성 5"),
@@ -55,10 +40,15 @@ struct Job {
     cancel: CancellationToken,
 }
 
+#[derive(Clone)]
+struct Dl { state: String, done: u64, total: u64, message: String, cancel: CancellationToken }
+
 struct Inner {
     data_dir: PathBuf,
     models_dir: PathBuf,
     job: Mutex<Option<Job>>,
+    catalog: Mutex<catalog::Catalog>,
+    downloads: Mutex<HashMap<String, Dl>>,
     last_ping: Mutex<Option<Instant>>,
     #[cfg(feature = "onnx")]
     engine: tokio::sync::Mutex<Option<(usize, Arc<ab_tts::supertonic::SupertonicEngine>)>>,
@@ -78,8 +68,12 @@ pub fn models_dir() -> PathBuf {
     home.join(".local").join("share").join("voxforge").join("models")
 }
 
-fn st3_missing(models: &Path) -> Vec<&'static str> {
-    ST3_FILES.iter().filter(|(f, _)| !models.join("st3").join(f).exists()).map(|(f, _)| *f).collect()
+fn st3_entry(app: &App) -> catalog::Entry {
+    app.catalog.lock().unwrap().entries.iter().find(|e| e.id == "supertonic3").cloned().expect("카탈로그에 supertonic3 필요")
+}
+/// 아직 없는 Supertonic 파일 목록(비어 있으면 준비 완료).
+fn st3_missing(app: &App) -> Vec<String> {
+    st3_entry(app).files.iter().filter(|f| !catalog::file_ok(&app.models_dir, f)).map(|f| f.path.clone()).collect()
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -136,7 +130,8 @@ async fn ping(State(app): State<App>) -> &'static str {
 }
 
 async fn env_info(State(app): State<App>) -> Json<Value> {
-    let missing = st3_missing(&app.models_dir);
+    let missing = st3_missing(&app);
+    let st3_mb = st3_entry(&app).files.iter().map(|f| f.size).sum::<u64>() / 1_000_000;
     let ffmpeg = tokio::task::spawn_blocking(find_ffmpeg).await.unwrap_or(false);
     Json(json!({
         "version": crate::update::CURRENT,
@@ -145,9 +140,12 @@ async fn env_info(State(app): State<App>) -> Json<Value> {
         "tts_ready": cfg!(feature = "onnx") && missing.is_empty(),
         "tts_supported": cfg!(feature = "onnx"),
         "models_missing": missing.len(),
-        "models_total_mb": ST3_FILES.iter().map(|(_, s)| s).sum::<u64>() / 1_000_000,
+        "models_total_mb": st3_mb,
         "ffmpeg": ffmpeg,
         "asr": find_asr().is_some(),
+        "llama_ready": llama_server_path().exists(),
+        "llms": app.catalog.lock().unwrap().entries.iter().filter(|e| e.category == "llm").map(|e| json!({"id": e.id, "name": e.name, "installed": catalog::installed(&app.models_dir, e), "min_ram_gb": e.min_ram_gb})).collect::<Vec<_>>(),
+        "downloads": app.downloads.lock().unwrap().iter().map(|(k, d)| (k.clone(), dl_json(d))).collect::<HashMap<_, _>>(),
         "voices": VOICES.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
     }))
 }
@@ -230,7 +228,7 @@ async fn start_build(State(app): State<App>, AxPath(name): AxPath<String>, Query
     #[cfg(feature = "onnx")]
     {
         let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
-        if !st3_missing(&app.models_dir).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
+        if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
         let voice = q.voice.unwrap_or_else(|| "F2".into());
         if !VOICES.iter().any(|(v, _)| *v == voice) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); }
         let cancel = match start_job(&app, "build", &name) { Ok(c) => c, Err(r) => return r };
@@ -327,6 +325,44 @@ async fn real_build(app: &App, project: &Path, voice: &str, steps: usize, cancel
 
 
 // ---------------------------------------------------------------- 2단계: 등장인물/목소리
+
+// ---------------------------------------------------------------- 2단계: AI 화자 분석(llama-server)
+fn free_port() -> u16 {
+    (18090u16..18190).find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()).unwrap_or(18090)
+}
+
+#[derive(Deserialize)]
+struct AnalyzeQ { model: String }
+
+async fn start_analyze(State(app): State<App>, AxPath(name): AxPath<String>, Query(q): Query<AnalyzeQ>) -> Response {
+    let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
+    let entry = app.catalog.lock().unwrap().entries.iter().find(|e| e.id == q.model && e.category == "llm").cloned();
+    let Some(entry) = entry else { return err(StatusCode::BAD_REQUEST, "알 수 없는 AI 모델") };
+    if !catalog::installed(&app.models_dir, &entry) { return err(StatusCode::PRECONDITION_FAILED, "이 AI 모델을 먼저 받아 주세요(🧩 모델 메뉴)"); }
+    let bin = llama_server_path();
+    if !bin.exists() { return err(StatusCode::PRECONDITION_FAILED, "AI 실행 엔진(llama-server)을 먼저 받아 주세요(🧩 모델 메뉴 → 실행 엔진)"); }
+    let gguf = app.models_dir.join(&entry.files[0].path);
+    let cancel = match start_job(&app, "analyze", &name) { Ok(c) => c, Err(r) => return r };
+    let app2 = app.clone();
+    let handle = tokio::runtime::Handle::current();
+    tokio::spawn(async move {
+        let _ = cancel;
+        set_job(&app2, |j| j.message = "AI를 깨우는 중... (처음엔 1~2분 걸려요)".into());
+        let a3 = app2.clone();
+        let r = tokio::task::spawn_blocking(move || -> Result<crate::analyze::AnalyzeStats> {
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(2).max(2);
+            let llm = crate::llm_client::LlmServer::spawn(&bin, &gguf, free_port(), 4096, threads)?;
+            handle.block_on(crate::analyze::run_analyze(&p, Some(&llm), MathVerbosity::Natural, |m| set_job(&a3, |j| j.message = format!("AI가 읽는 중: {m}"))))
+        }).await;
+        set_job(&app2, |j| match r {
+            Ok(Ok(st)) => { j.state = "done".into(); j.message = format!("AI가 {}개 문장에 말하는 사람을 정했어요{}", st.chunks, if st.fallback_windows > 0 { format!(" (AI가 답하지 못한 {}곳은 ‘아직 몰라요’로 남겼어요)", st.fallback_windows) } else { String::new() }); }
+            Ok(Err(e)) => { j.state = "error".into(); j.message = format!("{e:#}"); }
+            Err(e) => { j.state = "error".into(); j.message = e.to_string(); }
+        });
+    });
+    Json(json!({"ok": true})).into_response()
+}
+
 async fn simple_split(State(app): State<App>, AxPath(name): AxPath<String>) -> Response {
     let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
     if app.job.lock().unwrap().as_ref().is_some_and(|j| j.state == "running") { return err(StatusCode::CONFLICT, "다른 작업이 진행 중입니다"); }
@@ -437,7 +473,7 @@ async fn start_edit(State(app): State<App>, AxPath(name): AxPath<String>, Json(s
     #[cfg(feature = "onnx")]
     {
         let p = match project_path(&app, &name) { Ok(p) => p, Err(r) => return r };
-        if !st3_missing(&app.models_dir).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
+        if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
         if let Some(v) = &spec.voice { if !VOICES.iter().any(|(x, _)| x == v) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); } }
         let needs_ffmpeg = spec.speed != 1.0;
         if needs_ffmpeg && !tokio::task::spawn_blocking(find_ffmpeg).await.unwrap_or(false) { return err(StatusCode::PRECONDITION_FAILED, "속도 바꾸기에는 ffmpeg가 필요합니다"); }
@@ -614,7 +650,7 @@ async fn preview(State(app): State<App>, Query(q): Query<PreviewQ>) -> Response 
     {
         use ab_tts::TtsEngine;
         if !VOICES.iter().any(|(v, _)| *v == q.voice) { return err(StatusCode::BAD_REQUEST, "알 수 없는 목소리"); }
-        if !st3_missing(&app.models_dir).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
+        if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 모델을 내려받으세요"); }
         let engine = match load_engine(&app, 5).await { Ok(e) => e, Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")) };
         let req = ab_tts::SynthRequest { text: "안녕하세요. 이 목소리로 책을 읽어 드릴게요.".into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some(q.voice), emotion: ab_core::models::EmotionTag::Neutral, seed: 7, temperature: 0.7 };
         match engine.synthesize(&req).await {
@@ -632,24 +668,6 @@ async fn preview(State(app): State<App>, Query(q): Query<PreviewQ>) -> Response 
             Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
         }
     }
-}
-
-async fn download_models(State(app): State<App>) -> Response {
-    let cancel = match start_job(&app, "models", "") { Ok(c) => c, Err(r) => return r };
-    let app2 = app.clone();
-    tokio::spawn(async move {
-        let r = tokio::task::spawn_blocking({
-            let app3 = app2.clone();
-            move || fetch_models(&app3, &cancel)
-        }).await;
-        set_job(&app2, |j| match r {
-            Ok(Ok(true)) => { j.state = "done".into(); j.message = "모델 준비 완료".into(); }
-            Ok(Ok(false)) => { j.state = "cancelled".into(); j.message = "중지했습니다. 다시 누르면 이어서 받습니다.".into(); }
-            Ok(Err(e)) => { j.state = "error".into(); j.message = format!("{e:#}"); }
-            Err(e) => { j.state = "error".into(); j.message = e.to_string(); }
-        });
-    });
-    Json(json!({"ok": true})).into_response()
 }
 
 /// curl로 `url`을 `part`에 받는다(취소 가능). 취소되면 false. 진행 바이트는 콜백으로 알린다.
@@ -677,24 +695,6 @@ fn download_file(url: &str, part: &Path, cancel: &CancellationToken, mut progres
             }
         }
     }
-}
-
-/// 없는 파일만 받는다. 임시 파일(.part)로 받은 뒤 이름을 바꾸므로 중간에 끊겨도 깨진 모델이 남지 않는다.
-fn fetch_models(app: &App, cancel: &CancellationToken) -> Result<bool> {
-    let total: u64 = ST3_FILES.iter().map(|(_, s)| s).sum();
-    let mut done: u64 = ST3_FILES.iter().filter(|(f, _)| app.models_dir.join("st3").join(f).exists()).map(|(_, s)| s).sum();
-    set_job(app, |j| { j.total = (total / 1_000_000) as usize; j.completed = (done / 1_000_000) as usize; j.message = "음성 모델 내려받는 중...".into(); });
-    for (f, size) in ST3_FILES {
-        let dest = app.models_dir.join("st3").join(f);
-        if dest.exists() { continue; }
-        let part = dest.with_extension("part");
-        let base = done;
-        let ok = download_file(&format!("{ST3_BASE_URL}{f}"), &part, cancel, |cur| set_job(app, |j| j.completed = ((base + cur) / 1_000_000) as usize))?;
-        if !ok { return Ok(false); }
-        std::fs::rename(&part, &dest)?;
-        done += size;
-    }
-    Ok(true)
 }
 
 /// Windows용 ffmpeg(LGPL 빌드, BtbN). 내려받는 쪽(사용자 PC)에서 받아 풀므로 설치 파일에 재배포하지 않는다.
@@ -727,9 +727,9 @@ pub fn extract_ffmpeg(zip_path: &Path, dest_dir: &Path) -> Result<()> {
 fn fetch_ffmpeg(app: &App, cancel: &CancellationToken) -> Result<bool> {
     let dir = bin_dir();
     let zip_part = dir.join("ffmpeg.zip.part");
-    set_job(app, |j| { j.total = FFMPEG_ZIP_MB as usize; j.completed = 0; j.message = "ffmpeg 내려받는 중...".into(); });
-    if !download_file(FFMPEG_URL, &zip_part, cancel, |cur| set_job(app, |j| j.completed = (cur / 1_000_000) as usize))? { return Ok(false); }
-    set_job(app, |j| j.message = "압축 푸는 중...".into());
+    set_dl(app, "engine:ffmpeg", |d| { d.total = FFMPEG_ZIP_MB * 1_000_000; d.message = "ffmpeg 내려받는 중".into(); });
+    if !download_file(FFMPEG_URL, &zip_part, cancel, |cur| set_dl(app, "engine:ffmpeg", |d| d.done = cur))? { return Ok(false); }
+    set_dl(app, "engine:ffmpeg", |d| d.message = "압축 푸는 중".into());
     let r = extract_ffmpeg(&zip_part, &dir);
     let _ = std::fs::remove_file(&zip_part);
     r?;
@@ -737,18 +737,316 @@ fn fetch_ffmpeg(app: &App, cancel: &CancellationToken) -> Result<bool> {
 }
 
 async fn download_ffmpeg(State(app): State<App>) -> Response {
-    let cancel = match start_job(&app, "models", "") { Ok(c) => c, Err(r) => return r };
+    let key = "engine:ffmpeg".to_string();
+    let cancel = {
+        let mut g = app.downloads.lock().unwrap();
+        if g.get(&key).is_some_and(|d| d.state == "running") { return err(StatusCode::CONFLICT, "이미 받는 중이에요"); }
+        let c = CancellationToken::new();
+        g.insert(key.clone(), Dl { state: "running".into(), done: 0, total: FFMPEG_ZIP_MB * 1_000_000, message: "시작".into(), cancel: c.clone() });
+        c
+    };
     let app2 = app.clone();
     tokio::spawn(async move {
-        let r = tokio::task::spawn_blocking({ let a = app2.clone(); move || fetch_ffmpeg(&a, &cancel) }).await;
-        set_job(&app2, |j| match r {
-            Ok(Ok(true)) => { j.state = "done".into(); j.message = "ffmpeg 준비 완료".into(); }
-            Ok(Ok(false)) => { j.state = "cancelled".into(); j.message = "중지했습니다.".into(); }
-            Ok(Err(e)) => { j.state = "error".into(); j.message = format!("{e:#}"); }
-            Err(e) => { j.state = "error".into(); j.message = e.to_string(); }
+        let a3 = app2.clone();
+        let r = tokio::task::spawn_blocking(move || fetch_ffmpeg(&a3, &cancel)).await;
+        set_dl(&app2, "engine:ffmpeg", |d| match r {
+            Ok(Ok(true)) => { d.state = "done".into(); d.message = "설치 완료".into(); }
+            Ok(Ok(false)) => { d.state = "cancelled".into(); d.message = "멈췄어요".into(); }
+            Ok(Err(e)) => { d.state = "error".into(); d.message = format!("{e:#}"); }
+            Err(e) => { d.state = "error".into(); d.message = e.to_string(); }
         });
     });
     Json(json!({"ok": true})).into_response()
+}
+
+
+// ---------------------------------------------------------------- 모델 관리자
+fn exe_sibling(name: &str) -> bool {
+    exe_dir().is_some_and(|d| d.join(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }).exists())
+}
+fn llama_dir() -> PathBuf { bin_dir().join("llama") }
+pub fn llama_server_path() -> PathBuf { llama_dir().join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" }) }
+
+/// ready = 지금 쓸 수 있음 · downloadable = 이 화면에서 받을 수 있음 · missing = 이 PC용 실행 파일이 아직 없음
+fn engine_state(engine: &str) -> &'static str {
+    match engine {
+        "ffmpeg" => if find_ffmpeg() { "ready" } else { "downloadable" },
+        "llama_server" => if llama_server_path().exists() { "ready" } else { "downloadable" },
+        "transcribe_cli" => if exe_sibling("transcribe-cli") { "ready" } else { "missing" },
+        "qwen_tts" if exe_sibling("qwen-tts") => "ready",
+        _ => "missing",
+    }
+}
+
+fn dl_json(d: &Dl) -> Value { json!({"state": d.state, "done": d.done, "total": d.total, "message": d.message}) }
+
+async fn models_list(State(app): State<App>) -> Json<Value> {
+    let hw = { let m = app.models_dir.clone(); tokio::task::spawn_blocking(move || catalog::hardware(&m)).await.unwrap() };
+    let cat = app.catalog.lock().unwrap().clone();
+    let rec = catalog::recommended(&cat, &hw);
+    let dls = app.downloads.lock().unwrap().clone();
+    let engines_state = tokio::task::spawn_blocking(|| ["ffmpeg", "llama_server", "transcribe_cli", "qwen_tts"].iter().map(|e| (e.to_string(), engine_state(e))).collect::<HashMap<_, _>>()).await.unwrap();
+    let entries: Vec<Value> = cat.entries.iter().map(|e| {
+        let total: u64 = e.files.iter().map(|f| f.size).sum();
+        let inst = catalog::installed(&app.models_dir, e);
+        let eng = e.engine.as_deref().map(|x| *engines_state.get(x).unwrap_or(&"missing")).unwrap_or("ready");
+        json!({
+            "id": e.id, "category": e.category, "name": e.name, "summary": e.summary, "when": e.when, "measured": e.measured, "license": e.license,
+            "min_ram_gb": e.min_ram_gb, "size_mb": total / 1_000_000, "installed": inst, "present_mb": catalog::bytes_present(&app.models_dir, e) / 1_000_000,
+            "fit": catalog::fit(e, &hw), "recommended": rec.contains(&e.id), "engine": e.engine, "engine_state": eng,
+            "tests": e.tests, "dl": dls.get(&e.id).map(dl_json),
+        })
+    }).collect();
+    let engines: Vec<Value> = cat.engines.iter().map(|g| json!({"id": g.id, "name": g.name, "what": g.what, "state": engines_state.get(&g.id).copied().unwrap_or("missing"), "size_mb": g.size_mb, "note": g.note, "dl": dls.get(&format!("engine:{}", g.id)).map(dl_json)})).collect();
+    Json(json!({"hardware": hw, "categories": cat.categories, "entries": entries, "engines": engines, "updated": cat.updated, "recommended": rec}))
+}
+
+fn set_dl(app: &App, key: &str, f: impl FnOnce(&mut Dl)) { if let Some(d) = app.downloads.lock().unwrap().get_mut(key) { f(d); } }
+
+/// 모델 여러 개를 차례로 받는다(각각 별도 진행 상태). 작업 슬롯(Job)은 쓰지 않으므로 미리듣기·변환과 동시에 가능하다.
+fn queue_downloads(app: &App, ids: Vec<String>) -> Result<usize, String> {
+    let cat = app.catalog.lock().unwrap().clone();
+    let mut todo = vec![];
+    {
+        let mut g = app.downloads.lock().unwrap();
+        for id in ids {
+            let Some(e) = cat.entries.iter().find(|e| e.id == id) else { return Err(format!("없는 모델: {id}")) };
+            if e.engine.as_deref().is_some_and(|g| engine_state(g) == "missing") { continue; } // 쓸 수 없는 모델은 받지 않는다
+            if catalog::installed(&app.models_dir, e) || g.get(&id).is_some_and(|d| d.state == "running" || d.state == "queued") { continue; }
+            g.insert(id.clone(), Dl { state: "queued".into(), done: catalog::bytes_present(&app.models_dir, e), total: e.files.iter().map(|f| f.size).sum(), message: "대기 중".into(), cancel: CancellationToken::new() });
+            todo.push(e.clone());
+        }
+    }
+    let n = todo.len();
+    if n == 0 { return Ok(0); }
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        for e in todo {
+            let cancel = app2.downloads.lock().unwrap().get(&e.id).map(|d| d.cancel.clone()).unwrap_or_default();
+            if cancel.is_cancelled() { set_dl(&app2, &e.id, |d| { d.state = "cancelled".into(); d.message = "멈췄어요. 다시 누르면 이어서 받아요".into(); }); continue; }
+            let hw = { let m = app2.models_dir.clone(); tokio::task::spawn_blocking(move || catalog::hardware(&m)).await.unwrap() };
+            if let Err(er) = catalog::disk_check(&app2.models_dir, &e, &hw) { set_dl(&app2, &e.id, |d| { d.state = "error".into(); d.message = er.to_string(); }); continue; }
+            set_dl(&app2, &e.id, |d| { d.state = "running".into(); d.message = "받는 중".into(); });
+            let (a3, id3, models, id) = (app2.clone(), e.id.clone(), app2.models_dir.clone(), e.id.clone());
+            let r = tokio::task::spawn_blocking(move || catalog::download_entry(&models, &e, &cancel, |done, total| set_dl(&a3, &id3, |d| { d.done = done; d.total = total; }))).await;
+            set_dl(&app2, &id, |d| match r {
+                Ok(Ok(true)) => { d.state = "done".into(); d.message = "설치 완료".into(); d.done = d.total; }
+                Ok(Ok(false)) => { d.state = "cancelled".into(); d.message = "멈췄어요. 다시 누르면 이어서 받아요".into(); }
+                Ok(Err(er)) => { d.state = "error".into(); d.message = format!("{er:#}"); }
+                Err(er) => { d.state = "error".into(); d.message = er.to_string(); }
+            });
+        }
+    });
+    Ok(n)
+}
+
+async fn model_download(State(app): State<App>, AxPath(id): AxPath<String>) -> Response {
+    let blocked = app.catalog.lock().unwrap().entries.iter().find(|e| e.id == id).and_then(|e| e.engine.clone()).is_some_and(|g| engine_state(&g) == "missing");
+    if blocked { return err(StatusCode::CONFLICT, "이 모델을 돌릴 Windows용 실행 엔진이 아직 없어서 받지 않아요"); }
+    match queue_downloads(&app, vec![id]) { Ok(n) => Json(json!({"ok": true, "queued": n})).into_response(), Err(e) => err(StatusCode::NOT_FOUND, e) }
+}
+
+#[derive(Deserialize)]
+struct SetQ { which: String }
+
+async fn models_download_set(State(app): State<App>, Query(q): Query<SetQ>) -> Response {
+    let hw = { let m = app.models_dir.clone(); tokio::task::spawn_blocking(move || catalog::hardware(&m)).await.unwrap() };
+    let cat = app.catalog.lock().unwrap().clone();
+    let ids: Vec<String> = if q.which == "all" { cat.entries.iter().map(|e| e.id.clone()).collect() } else { catalog::recommended(&cat, &hw) };
+    match queue_downloads(&app, ids) { Ok(n) => Json(json!({"ok": true, "queued": n})).into_response(), Err(e) => err(StatusCode::BAD_REQUEST, e) }
+}
+
+async fn model_cancel(State(app): State<App>, AxPath(id): AxPath<String>) -> Json<Value> {
+    if let Some(d) = app.downloads.lock().unwrap().get(&id) { d.cancel.cancel(); }
+    Json(json!({"ok": true}))
+}
+
+async fn model_delete(State(app): State<App>, AxPath(id): AxPath<String>) -> Response {
+    if app.downloads.lock().unwrap().get(&id).is_some_and(|d| d.state == "running") { return err(StatusCode::CONFLICT, "받는 중에는 지울 수 없어요. 먼저 멈춰 주세요"); }
+    if id == "supertonic3" && app.job.lock().unwrap().as_ref().is_some_and(|j| j.state == "running") { return err(StatusCode::CONFLICT, "작업이 진행 중이에요"); }
+    let cat = app.catalog.lock().unwrap().clone();
+    #[cfg(feature = "onnx")]
+    if id == "supertonic3" { *app.engine.lock().await = None; }
+    match catalog::delete(&app.models_dir, &cat, &id) {
+        Ok(n) => { app.downloads.lock().unwrap().remove(&id); Json(json!({"ok": true, "deleted": n})).into_response() }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+async fn models_refresh(State(app): State<App>) -> Response {
+    let dir = app.data_dir.clone();
+    match tokio::task::spawn_blocking(move || catalog::refresh(&dir)).await {
+        Ok(Ok(c)) => { let upd = c.updated.clone(); let n = c.entries.len(); *app.catalog.lock().unwrap() = c; Json(json!({"ok": true, "updated": upd, "entries": n})).into_response() }
+        Ok(Err(e)) => err(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// zip 안의 파일을 폴더 구조 없이(파일 이름만) 꺼낸다 → 경로 탈출 불가. llama.cpp 압축 파일은 exe와 dll이 같은 폴더에 있어야 한다.
+pub fn extract_flat(zip_path: &Path, dest: &Path) -> Result<usize> {
+    std::fs::create_dir_all(dest)?;
+    let mut z = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
+    let mut n = 0;
+    for i in 0..z.len() {
+        let mut f = z.by_index(i)?;
+        if f.is_dir() { continue; }
+        let name = f.name().replace('\\', "/");
+        let Some(base) = name.rsplit('/').next().filter(|b| !b.is_empty() && *b != "..") else { continue };
+        let tmp = dest.join(format!("{base}.part"));
+        std::io::copy(&mut f, &mut std::fs::File::create(&tmp)?)?;
+        std::fs::rename(&tmp, dest.join(base))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// 최신 llama.cpp 릴리스에서 Windows CPU(x64) 압축 파일을 찾는다. 파일 이름에 빌드 번호가 들어 있어 실행 시점에 조회한다.
+pub fn pick_llama_asset(release: &Value) -> Option<(String, String)> {
+    release["assets"].as_array()?.iter().find_map(|a| {
+        let n = a["name"].as_str()?.to_lowercase();
+        let ok = n.ends_with(".zip") && n.contains("win") && n.contains("cpu") && n.contains("x64")
+            && !["cuda", "cudart", "vulkan", "arm64", "hip", "sycl", "opencl"].iter().any(|bad| n.contains(bad));
+        ok.then(|| (a["name"].as_str().unwrap().to_string(), a["browser_download_url"].as_str().unwrap_or("").to_string()))
+    }).filter(|(_, u)| u.starts_with("https://github.com/ggml-org/llama.cpp/"))
+}
+
+async fn engine_download(State(app): State<App>, AxPath(id): AxPath<String>) -> Response {
+    if id == "ffmpeg" { return download_ffmpeg(State(app)).await; }
+    if id != "llama_server" { return err(StatusCode::NOT_IMPLEMENTED, "이 엔진은 아직 이 화면에서 받을 수 없어요"); }
+    let key = "engine:llama_server".to_string();
+    {
+        let mut g = app.downloads.lock().unwrap();
+        if g.get(&key).is_some_and(|d| d.state == "running") { return err(StatusCode::CONFLICT, "이미 받는 중이에요"); }
+        g.insert(key.clone(), Dl { state: "running".into(), done: 0, total: 0, message: "최신 버전을 찾는 중".into(), cancel: CancellationToken::new() });
+    }
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        let cancel = app2.downloads.lock().unwrap().get("engine:llama_server").unwrap().cancel.clone();
+        let a3 = app2.clone();
+        let r = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let out = std::process::Command::new("curl").args(["-fsSL", "--max-time", "20", "-H", "User-Agent: voxforge", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"]).output().context("curl 실행 실패")?;
+            anyhow::ensure!(out.status.success(), "llama.cpp 릴리스를 조회하지 못했어요: {}", String::from_utf8_lossy(&out.stderr).trim());
+            let rel: Value = serde_json::from_slice(&out.stdout)?;
+            let (name, url) = pick_llama_asset(&rel).context("Windows용 llama-server 압축 파일을 찾지 못했어요(릴리스 이름 규칙이 바뀌었을 수 있어요)")?;
+            set_dl(&a3, "engine:llama_server", |d| d.message = format!("{name} 받는 중"));
+            let zip_part = bin_dir().join("llama.zip.part");
+            if !download_file(&url, &zip_part, &cancel, |cur| set_dl(&a3, "engine:llama_server", |d| { d.done = cur; d.total = 0; }))? { return Ok(false); }
+            let n = extract_flat(&zip_part, &llama_dir());
+            let _ = std::fs::remove_file(&zip_part);
+            anyhow::ensure!(n? > 0 && llama_server_path().exists(), "압축 파일에 llama-server가 없어요");
+            Ok(true)
+        }).await;
+        set_dl(&app2, "engine:llama_server", |d| match r {
+            Ok(Ok(true)) => { d.state = "done".into(); d.message = "설치 완료".into(); }
+            Ok(Ok(false)) => { d.state = "cancelled".into(); d.message = "멈췄어요".into(); }
+            Ok(Err(e)) => { d.state = "error".into(); d.message = format!("{e:#}"); }
+            Err(e) => { d.state = "error".into(); d.message = e.to_string(); }
+        });
+    });
+    Json(json!({"ok": true})).into_response()
+}
+
+async fn model_test(State(app): State<App>, AxPath(id): AxPath<String>) -> Response {
+    #[cfg(not(feature = "onnx"))]
+    { let _ = (&app, &id); err(StatusCode::NOT_IMPLEMENTED, "이 빌드에는 시험 기능이 없어요") }
+    #[cfg(feature = "onnx")]
+    {
+        use ab_tts::TtsEngine;
+        let cat = app.catalog.lock().unwrap().clone();
+        let Some(e) = cat.entries.iter().find(|e| e.id == id).cloned() else { return err(StatusCode::NOT_FOUND, "없는 모델") };
+        if !catalog::installed(&app.models_dir, &e) { return err(StatusCode::PRECONDITION_FAILED, "먼저 받아 주세요"); }
+        if let Some(g) = &e.engine { if engine_state(g) != "ready" { return err(StatusCode::PRECONDITION_FAILED, "이 모델을 돌릴 실행 엔진이 이 PC에 없어요"); } }
+        let synth = |engine: Arc<ab_tts::supertonic::SupertonicEngine>, voice: &'static str, text: &'static str| async move {
+            let req = ab_tts::SynthRequest { text: text.into(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some(voice.into()), emotion: ab_core::models::EmotionTag::Neutral, seed: 7, temperature: 0.7 };
+            let t = Instant::now();
+            let b = engine.synthesize(&req).await?;
+            anyhow::Ok((b, t.elapsed().as_secs_f64()))
+        };
+        match id.as_str() {
+            "supertonic3" => {
+                if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 받아 주세요"); }
+                let engine = match load_engine(&app, 5).await { Ok(e) => e, Err(er) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")) };
+                match synth(engine, "F2", "안녕하세요. 음성 합성 모델 시험 문장입니다.").await {
+                    Ok((b, secs)) => {
+                        let dur = b.samples.len() as f64 / b.sample_rate as f64;
+                        let wav = crate::studio::wav16_bytes(&b.samples, b.sample_rate).unwrap_or_default();
+                        let _ = std::fs::create_dir_all(app.data_dir.join("tmp"));
+                        let _ = std::fs::write(app.data_dir.join("tmp").join("test.wav"), wav);
+                        Json(json!({"ok": true, "message": format!("소리 {:.1}초를 {:.1}초 만에 만들었어요 (실시간의 {:.1}배 빠름)", dur, secs, dur / secs.max(1e-3)), "audio": "/api/models/test-audio"})).into_response()
+                    }
+                    Err(er) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")),
+                }
+            }
+            "wespeaker" => {
+                if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "이 시험은 음성 합성 모델(Supertonic-3)이 필요해요. 먼저 받아 주세요"); }
+                let engine = match load_engine(&app, 5).await { Ok(e) => e, Err(er) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")) };
+                let path = app.models_dir.join("wespeaker/model.onnx");
+                let r: Result<(f32, f32)> = async {
+                    let emb = tokio::task::spawn_blocking(move || ab_verifier::wespeaker::WeSpeakerEmbedder::load(&path, 2)).await??;
+                    use ab_verifier::SpeakerEmbedder;
+                    let mut v = vec![];
+                    for (voice, text) in [("F2", "오늘은 날씨가 아주 맑고 바람도 시원합니다."), ("F2", "저는 내일 아침 일찍 도서관에 가려고 해요."), ("M2", "오늘은 날씨가 아주 맑고 바람도 시원합니다.")] {
+                        let (b, _) = synth(engine.clone(), voice, text).await?;
+                        let s16 = ab_audio::resample::resample_mono(&b.samples, b.sample_rate, ab_audio::VERIFIER_SR)?;
+                        v.push(emb.extract_embedding(&s16).await?);
+                    }
+                    Ok((ab_verifier::cosine_similarity(&v[0], &v[1]), ab_verifier::cosine_similarity(&v[0], &v[2])))
+                }.await;
+                match r {
+                    Ok((same, diff)) => Json(json!({"ok": true, "message": format!("같은 목소리끼리 {same:.2}, 다른 목소리끼리 {diff:.2} — 같은 쪽이 훨씬 높으면 정상이에요")})).into_response(),
+                    Err(er) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")),
+                }
+            }
+            _ => err(StatusCode::NOT_IMPLEMENTED, "이 모델의 시험은 아직 이 화면에서 지원하지 않아요"),
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(feature = "onnx"), allow(dead_code))]
+struct CompareReq { text: String, variants: Vec<(String, u32)> }
+
+/// 같은 문장을 여러 목소리·품질 단계로 만들어 시간과 소리를 나란히 비교한다.
+async fn compare_run(State(app): State<App>, Json(rq): Json<CompareReq>) -> Response {
+    #[cfg(not(feature = "onnx"))]
+    { let _ = (&app, &rq); err(StatusCode::NOT_IMPLEMENTED, "이 빌드에는 비교 기능이 없어요") }
+    #[cfg(feature = "onnx")]
+    {
+        use ab_tts::TtsEngine;
+        if rq.text.trim().is_empty() || rq.text.chars().count() > 200 { return err(StatusCode::BAD_REQUEST, "문장은 1~200자로 적어 주세요"); }
+        if rq.variants.is_empty() || rq.variants.len() > 6 { return err(StatusCode::BAD_REQUEST, "비교할 조합은 1~6개예요"); }
+        if !st3_missing(&app).is_empty() { return err(StatusCode::PRECONDITION_FAILED, "먼저 음성 합성 모델(Supertonic-3)을 받아 주세요"); }
+        let _ = std::fs::create_dir_all(app.data_dir.join("tmp"));
+        let mut rows = vec![];
+        for (i, (voice, steps)) in rq.variants.iter().enumerate() {
+            if !["F1","F2","F3","F4","F5","M1","M2","M3","M4","M5"].contains(&voice.as_str()) || !(2..=12).contains(steps) { return err(StatusCode::BAD_REQUEST, "목소리나 품질 단계가 올바르지 않아요"); }
+            let engine = match load_engine(&app, *steps as usize).await { Ok(e) => e, Err(er) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")) };
+            let req = ab_tts::SynthRequest { text: rq.text.clone(), lang: "ko".into(), anchor_wav_path: None, anchor_transcript: None, preset_voice: Some(voice.clone()), emotion: ab_core::models::EmotionTag::Neutral, seed: 7, temperature: 0.7 };
+            let t = Instant::now();
+            let b = match engine.synthesize(&req).await { Ok(b) => b, Err(er) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("{er:#}")) };
+            let secs = t.elapsed().as_secs_f64();
+            let dur = b.samples.len() as f64 / b.sample_rate as f64;
+            let wav = crate::studio::wav16_bytes(&b.samples, b.sample_rate).unwrap_or_default();
+            let _ = std::fs::write(app.data_dir.join("tmp").join(format!("cmp_{i}.wav")), wav);
+            rows.push(json!({"voice": voice, "steps": steps, "secs": secs, "dur": dur, "rtf": secs / dur.max(1e-3), "audio": format!("/api/compare/audio/{i}")}));
+        }
+        Json(json!({"ok": true, "rows": rows, "note": "받아쓰기 모델 없이 시간과 귀로 비교해요. 글자 일치율은 4단계의 'AI가 다시 들어보기'에서 볼 수 있어요."})).into_response()
+    }
+}
+
+async fn compare_audio(State(app): State<App>, AxPath(i): AxPath<usize>) -> Response {
+    if i > 5 { return err(StatusCode::NOT_FOUND, "없어요"); }
+    match std::fs::read(app.data_dir.join("tmp").join(format!("cmp_{i}.wav"))) {
+        Ok(b) => ([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
+        Err(_) => err(StatusCode::NOT_FOUND, "소리가 없어요"),
+    }
+}
+
+async fn test_audio(State(app): State<App>) -> Response {
+    match std::fs::read(app.data_dir.join("tmp").join("test.wav")) {
+        Ok(b) => ([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
+        Err(_) => err(StatusCode::NOT_FOUND, "시험 소리가 없어요"),
+    }
 }
 
 async fn update_check() -> Json<Value> {
@@ -819,8 +1117,18 @@ fn router(app: App) -> Router {
         .route("/", get(index))
         .route("/api/ping", get(ping))
         .route("/api/env", get(env_info))
-        .route("/api/models/download", post(download_models))
         .route("/api/ffmpeg/download", post(download_ffmpeg))
+        .route("/api/models", get(models_list))
+        .route("/api/models/refresh", post(models_refresh))
+        .route("/api/models/download-set", post(models_download_set))
+        .route("/api/models/test-audio", get(test_audio))
+        .route("/api/compare", post(compare_run))
+        .route("/api/compare/audio/:i", get(compare_audio))
+        .route("/api/models/:id/download", post(model_download))
+        .route("/api/models/:id/cancel", post(model_cancel))
+        .route("/api/models/:id/delete", post(model_delete))
+        .route("/api/models/:id/test", post(model_test))
+        .route("/api/engines/:id/download", post(engine_download))
         .route("/api/projects", get(list_projects).post(create_project))
         .route("/api/projects/:name", get(project_info))
         .route("/api/projects/:name/build", post(start_build))
@@ -828,6 +1136,7 @@ fn router(app: App) -> Router {
         .route("/api/projects/:name/audio/:chunk", get(chunk_audio))
         .route("/api/projects/:name/download", get(download))
         .route("/api/projects/:name/split", post(simple_split))
+        .route("/api/projects/:name/analyze", post(start_analyze))
         .route("/api/projects/:name/characters", get(list_characters).post(save_character))
         .route("/api/projects/:name/timeline", get(timeline))
         .route("/api/projects/:name/chapter/:idx", get(chapter_wav))
@@ -863,7 +1172,7 @@ pub async fn run() -> Result<()> {
         if std::env::var_os("ORT_DYLIB_PATH").is_none() && dll.exists() { std::env::set_var("ORT_DYLIB_PATH", dll); }
     }
     let app: App = Arc::new(Inner {
-        data_dir: data_dir(), models_dir: models_dir(), job: Mutex::new(None), last_ping: Mutex::new(None),
+        data_dir: data_dir(), models_dir: models_dir(), job: Mutex::new(None), catalog: Mutex::new(catalog::load(&data_dir())), downloads: Mutex::new(HashMap::new()), last_ping: Mutex::new(None),
         #[cfg(feature = "onnx")]
         engine: tokio::sync::Mutex::new(None),
     });
@@ -934,6 +1243,36 @@ mod tests {
         extract_ffmpeg(Path::new(&zp), &out).unwrap();
         assert!(std::fs::metadata(out.join("ffmpeg.exe")).unwrap().len() > 10_000_000);
         let _ = std::fs::remove_dir_all(&out);
+    }
+    #[test]
+    fn llama_asset_picker_prefers_plain_cpu_x64_zip() {
+        let rel = json!({"assets": [
+            {"name": "llama-b9999-bin-win-cuda-12.4-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/a.zip"},
+            {"name": "llama-b9999-bin-win-cpu-arm64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/b.zip"},
+            {"name": "llama-b9999-bin-win-vulkan-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/c.zip"},
+            {"name": "llama-b9999-bin-win-cpu-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/d.zip"},
+            {"name": "llama-b9999-bin-ubuntu-x64.zip", "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b9999/e.zip"}]});
+        assert_eq!(pick_llama_asset(&rel).unwrap().0, "llama-b9999-bin-win-cpu-x64.zip");
+        let evil = json!({"assets": [{"name": "llama-win-cpu-x64.zip", "browser_download_url": "https://evil.example/x.zip"}]});
+        assert!(pick_llama_asset(&evil).is_none());
+    }
+    #[test]
+    fn extract_flat_ignores_directories_and_traversal() {
+        let d = std::env::temp_dir().join(format!("vf-flat-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let zp = d.join("l.zip");
+        {
+            use std::io::Write;
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            for (n, c) in [("build/bin/llama-server.exe", "S"), ("build/bin/ggml.dll", "G"), ("../../evil.dll", "E")] { w.start_file(n, o).unwrap(); w.write_all(c.as_bytes()).unwrap(); }
+            w.finish().unwrap();
+        }
+        let out = d.join("llama");
+        assert_eq!(extract_flat(&zp, &out).unwrap(), 3);
+        assert!(out.join("llama-server.exe").exists() && out.join("ggml.dll").exists() && out.join("evil.dll").exists());
+        assert!(!d.join("evil.dll").exists(), "상위 폴더로 나가면 안 됨");
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn percent_encoding_for_download_header() {

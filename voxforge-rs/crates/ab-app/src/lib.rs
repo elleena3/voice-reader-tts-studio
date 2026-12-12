@@ -7,3 +7,4 @@ pub mod images;
 pub mod update;
 pub mod gui;
 pub mod studio;
+pub mod catalog;
