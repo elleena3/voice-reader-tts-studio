@@ -62,9 +62,9 @@ table{width:100%;border-collapse:collapse}td,th{padding:8px 6px;border-top:1px s
 </style>
 </head>
 <body>
-<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button><button class="sec" onclick="showModels()">🧩 모델</button></header>
+<header><h1 onclick="goHome()">🎧 VoxForge</h1><span class="ver" id="ver"></span><span class="grow"></span><button class="sec" onclick="goHome()">📚 내 책</button><button class="sec" onclick="showModels()">🧩 모델</button><button class="sec" id="btnUpd" onclick="manualUpdate()">🔄 업데이트 확인</button></header>
 <main>
-<div id="updateBanner" class="banner hide"><div class="row"><div class="grow">🔔 새 버전 <b id="updVer"></b> 이(가) 있습니다.</div><button class="small" onclick="installUpdate()">지금 업데이트</button></div></div>
+<div id="updateBanner" class="banner hide"><div class="row"><div class="grow" id="updMsg"></div><button class="small" id="updBtn" onclick="installUpdate()">지금 업데이트</button><button class="small sec" onclick="$('updateBanner').classList.add('hide')">닫기</button></div><div class="mute" id="updNotes"></div></div>
 
 <!-- 준비 -->
 <section id="setup" class="card hide">
@@ -443,8 +443,16 @@ async function testModel(id,btn){btn.disabled=true;btn.textContent='시험 중..
   try{const r=await api('/api/models/'+id+'/test',{method:'POST'});testOut[id]='✅ '+esc(r.message)+(r.audio?` <audio controls src="${r.audio}?v=${Date.now()}"></audio>`:'');const o=$('tr_'+id);if(o)o.innerHTML=testOut[id]}
   catch(e){testOut[id]='<span class="bad">❌ '+esc(e.message)+'</span>';const o=$('tr_'+id);if(o)o.innerHTML=testOut[id]}finally{btn.disabled=false;btn.textContent='🧪 테스트'}}
 async function cancelJob(){await api('/api/job/cancel',{method:'POST'})}
-async function checkUpdate(){try{const u=await api('/api/update');if(u.available){$('updVer').textContent=u.version;$('updateBanner').classList.remove('hide')}}catch(e){}}
-async function installUpdate(){try{await api('/api/update/install',{method:'POST'});toast('내려받는 중... 끝나면 자동으로 설치돼요')}catch(e){toast(e.message)}}
+function showUpd(msg,notes,canInstall){$('updMsg').innerHTML=msg;$('updNotes').textContent=notes||'';$('updBtn').classList.toggle('hide',!canInstall);$('updateBanner').classList.remove('hide')}
+async function checkUpdate(manual){const b=$('btnUpd');if(manual){b.disabled=true;b.textContent='확인 중...'}
+  try{const u=await api('/api/update');
+    if(u.available)showUpd('🔔 새 버전 <b>'+esc(u.version)+'</b> 이(가) 있어요. (지금 쓰는 버전 v'+esc(env?env.version:'')+')',u.notes,true);
+    else if(manual)showUpd(u.error?'❌ 업데이트를 확인하지 못했어요: '+esc(u.error):'✅ 이미 최신 버전이에요 (v'+esc(env?env.version:'')+')','',false)}
+  catch(e){if(manual)showUpd('❌ '+esc(e.message),'',false)}
+  finally{if(manual){b.disabled=false;b.textContent='🔄 업데이트 확인'}}}
+function manualUpdate(){checkUpdate(true)}
+async function installUpdate(){try{await api('/api/update/install',{method:'POST'});$('updBtn').classList.add('hide');showUpd('⬇ 내려받는 중... 끝나면 자동으로 설치하고 앱이 다시 열려요','',false);
+  const t=setInterval(async()=>{try{const {job}=await api('/api/job');if(job&&job.kind==='update'){if(job.state==='error'){clearInterval(t);showUpd('❌ '+esc(job.message),'',true);$('updBtn').textContent='다시 시도'}else if(job.state==='done'){clearInterval(t);showUpd('✅ '+esc(job.message),'',false)}}}catch(e){clearInterval(t)}},1500)}catch(e){toast(e.message)}}
 async function poll(){try{const {job}=await api('/api/job');const running=job&&job.state==='running';const isModel=job&&job.kind==='models';
   const mine=job&&!isModel&&job.kind!=='update'&&job.project===cur;
   const bar=(box,b,m,show)=>{$(box).classList.toggle('hide',!show);if(show){$(b).style.width=(job.total?100*job.completed/job.total:(running?15:100))+'%';$(m).textContent=job.message+(job.total?` (${job.completed}/${job.total})`:'')}};
