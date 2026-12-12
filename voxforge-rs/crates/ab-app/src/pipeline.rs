@@ -261,6 +261,9 @@ async fn synth_and_verify(
         if ok {
             return Ok((last.0, last.1, attempt));
         }
+        if let VerificationVerdict::Fail { reason, .. } = &last.1 {
+            tracing::warn!(chunk = %row.chunk_id, attempt, "검증 실패: {reason}");
+        }
         *retries += 1;
     }
     Ok((last.0, last.1, MAX_RETRY_ATTEMPTS))
