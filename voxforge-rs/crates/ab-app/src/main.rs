@@ -59,6 +59,19 @@ enum Cmd {
         /// MOCK 사인파 엔진/ASR로 파이프라인 배선만 실행(실제 음성이 아님)
         #[arg(long)]
         mock: bool,
+        /// 실제 엔진: Supertonic-3 TTS + transcribe.cpp(Cohere Nano) ASR (`--features onnx` 빌드 필요)
+        #[arg(long)]
+        real: bool,
+        #[arg(long)]
+        ort_lib: Option<PathBuf>,
+        #[arg(long, default_value = "models")]
+        models_dir: PathBuf,
+        #[arg(long)]
+        asr_bin: Option<PathBuf>,
+        #[arg(long, default_value = "F1")]
+        voice: String,
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
     },
     /// 모호 화자 / 경고 / 수동 수정 구간 목록
     Review { project_dir: PathBuf },
@@ -118,13 +131,7 @@ async fn main() -> Result<()> {
         }
         Cmd::Anchors { .. } => need_models("`anchors`")?,
         Cmd::Bench => need_models("`bench`")?,
-        Cmd::Build { project_dir, mock } => {
-            if !mock {
-                need_models("`build`")?;
-            }
-            eprintln!("⚠ MOCK 모드: 사인파 엔진/에코 ASR로 파이프라인 배선만 실행합니다. 결과물은 음성이 아닙니다.");
-            let engine = MockSineEngine::new(24_000);
-            let verifier = CascadeVerifier { tier1_nano: Box::new(MockEchoAsr::new(engine.last_text.clone())), tier2_judge: None, speaker_embedder: None };
+        Cmd::Build { project_dir, mock, real, ort_lib, models_dir, asr_bin, voice, threads } => {
             let (tx, rx) = tokio::sync::mpsc::channel(256);
             let printer = tokio::spawn(drain_to_stderr(rx));
             let cancel = CancellationToken::new();
@@ -133,7 +140,31 @@ async fn main() -> Result<()> {
                 let _ = tokio::signal::ctrl_c().await;
                 c2.cancel();
             });
-            let st = run_build(&project_dir, &engine, &verifier, &HashMap::new(), tx, cancel).await?;
+            let st = if real {
+                #[cfg(feature = "onnx")]
+                {
+                    use ab_tts::supertonic::*;
+                    init_runtime(ort_lib.as_deref())?;
+                    let engine = SupertonicEngine::load(&models_dir.join("st3"), threads, 5)?.with_default_voice(&voice)?;
+                    let asr = ab_verifier::transcribe_cli::TranscribeCliAsr { bin: asr_bin.context("--asr-bin 필요")?, model: models_dir.join("cohere-nano-q4.gguf"), threads };
+                    let verifier = CascadeVerifier { tier1_nano: Box::new(asr), tier2_judge: None, speaker_embedder: None };
+                    eprintln!("실제 엔진: Supertonic-3({voice}) + Cohere Nano ASR. (다화자 보이스 매핑은 미구현: 모든 화자가 같은 보이스)");
+                    run_build(&project_dir, &engine, &verifier, &HashMap::new(), tx, cancel).await?
+                }
+                #[cfg(not(feature = "onnx"))]
+                {
+                    let _ = (ort_lib, models_dir, asr_bin, voice, threads);
+                    bail!("이 바이너리는 `--features onnx` 없이 빌드되었습니다.");
+                }
+            } else {
+                if !mock {
+                    bail!("`--mock` 또는 `--real` 중 하나를 지정하세요.");
+                }
+                eprintln!("⚠ MOCK 모드: 사인파 엔진/에코 ASR로 파이프라인 배선만 실행합니다. 결과물은 음성이 아닙니다.");
+                let engine = MockSineEngine::new(24_000);
+                let verifier = CascadeVerifier { tier1_nano: Box::new(MockEchoAsr::new(engine.last_text.clone())), tier2_judge: None, speaker_embedder: None };
+                run_build(&project_dir, &engine, &verifier, &HashMap::new(), tx, cancel).await?
+            };
             let _ = printer.await;
             println!("\n{st:?}");
         }

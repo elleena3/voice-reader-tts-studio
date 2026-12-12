@@ -215,3 +215,103 @@ pub mod wespeaker {
         }
     }
 }
+
+pub mod transcribe_cli {
+    //! 실제 ASR: `transcribe.cpp`의 `transcribe-cli`(ggml)를 서브프로세스로 호출한다(Cohere Transcribe 2 Nano GGUF).
+    //! 호출당 ≈0.3s(4.9s 오디오 기준 실측, 모델은 mmap). 각 호출은 `ProcessGuard`가 필요 없을 만큼 짧게 끝나며 타임아웃을 둔다.
+    //! 가설 문장은 참조와 같은 규칙(`normalize_math_for_verification`)으로 숫자를 한글화한 뒤 비교한다.
+    use super::*;
+    use std::path::PathBuf;
+
+    pub struct TranscribeCliAsr {
+        pub bin: PathBuf,
+        pub model: PathBuf,
+        pub threads: usize,
+    }
+
+    pub fn write_wav16(path: &std::path::Path, pcm: &[f32]) -> std::io::Result<()> {
+        let n = (pcm.len() * 2) as u32;
+        let mut w = Vec::with_capacity(44 + n as usize);
+        w.extend(b"RIFF");
+        w.extend((36 + n).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(16000u32.to_le_bytes());
+        w.extend(32000u32.to_le_bytes());
+        w.extend(2u16.to_le_bytes());
+        w.extend(16u16.to_le_bytes());
+        w.extend(b"data");
+        w.extend(n.to_le_bytes());
+        for s in pcm {
+            w.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(path, w)
+    }
+
+    /// stdout 파싱: `text: …` 한 줄과 `[ s -> e] word` 단어 줄들.
+    pub fn parse_output(stdout: &str) -> AsrOutput {
+        let mut text = String::new();
+        let mut words = Vec::new();
+        let mut in_words = false;
+        for line in stdout.lines() {
+            if let Some(t) = line.strip_prefix("text:") {
+                text = t.trim().to_string();
+            } else if line.starts_with("words:") {
+                in_words = true;
+            } else if in_words {
+                let l = line.trim();
+                if let Some(rest) = l.strip_prefix('[') {
+                    if let Some((range, w)) = rest.split_once(']') {
+                        if let Some((a, b)) = range.split_once("->") {
+                            if let (Ok(a), Ok(b)) = (a.trim().parse::<f32>(), b.trim().parse::<f32>()) {
+                                words.push(WordTimestamp { word: w.trim().to_string(), start_ms: (a * 1000.0) as u32, end_ms: (b * 1000.0) as u32 });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        AsrOutput { text, timestamps: words }
+    }
+
+    #[async_trait]
+    impl AsrEngine for TranscribeCliAsr {
+        async fn transcribe_verbatim(&self, pcm_16k: &[f32], lang: &str, with_timestamps: bool) -> Result<AsrOutput> {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let wav = std::env::temp_dir().join(format!("voxforge_asr_{}_{id}.wav", std::process::id()));
+            write_wav16(&wav, pcm_16k)?;
+            let (bin, model, threads, lang) = (self.bin.clone(), self.model.clone(), self.threads, lang.to_string());
+            let wav2 = wav.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                let mut cmd = std::process::Command::new(bin);
+                cmd.args(["-q", "-l", &lang, "--style", "verbatim", "--timestamps", if with_timestamps { "word" } else { "none" }, "--threads", &threads.to_string(), "-m"]).arg(model).arg(&wav2);
+                cmd.output()
+            })
+            .await?;
+            let _ = std::fs::remove_file(&wav);
+            let out = res?;
+            if !out.status.success() {
+                anyhow::bail!("transcribe-cli 실패: {}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>());
+            }
+            let mut o = parse_output(&String::from_utf8_lossy(&out.stdout));
+            o.text = ab_math::normalize_math_for_verification(&o.text);
+            Ok(o)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn parses_text_and_words() {
+            let s = "run: ok\ntext: 안녕하세요. 10시에\nsegments: 1\n  [   0.00 ->    4.86] 안녕하세요. 10시에\nwords: 2\n  [   0.56 ->    1.36] 안녕하세요.\n  [   1.60 ->    2.00] 10시에\n  realtime: 19x\n";
+            let o = parse_output(s);
+            assert_eq!(o.text, "안녕하세요. 10시에");
+            assert_eq!(o.timestamps.len(), 2);
+            assert_eq!((o.timestamps[1].start_ms, o.timestamps[1].end_ms), (1600, 2000));
+        }
+    }
+}

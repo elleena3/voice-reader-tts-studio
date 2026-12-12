@@ -42,7 +42,9 @@
 | M3 | ③ 합성→중단→이어하기→`-c copy` M4B | 🟡 | **MOCK 사인파 엔진.** 파이프라인 배선 검증이며 합성 품질은 미검증 |
 | M3 | **실제 TTS: Supertonic-3 ONNX** (`ab-tts --features onnx`) | ✅ | 한국어 합성 실동작(CPU 4스레드, 5스텝, RTF≈0.16, 44.1kHz). 듀레이션 예측이 공식 Python SDK와 일치(4.87s vs 4.869s). 한글은 조합형 자모(NFKD)로 분해해 인덱싱. **음성 내용의 정확성은 ASR 연결 전까지 미검증**(청취/ASR 검증 필요). 클로닝 불가(프리셋 보이스 F1–F5/M1–M5) → 명세의 "화자 앵커 클로닝" 경로는 Qwen3-TTS 몫 |
 | M4 | **실제 화자 임베더: WeSpeaker ResNet34 ONNX** (`ab-verifier --features onnx`) | ✅ | 직접 구현한 Kaldi식 80-bin Fbank + `ort`(load-dynamic, PyPI 휠의 libonnxruntime 1.32). Supertonic F1/M1로 측정: 같은 화자 평균 cos 0.667(최소 0.566), 다른 화자 평균 0.147(최대 0.256). **명세 임계값 0.62는 같은 화자 합성음의 일부(0.566)를 오탈락시킴 → 임계값 재보정 필요** |
-| M3 | Qwen3-TTS 및 Nano ASR 어댑터 | ⛔ | 가중치(WeSpeaker ONNX, Supertonic ONNX, Nano GGUF, Qwen3.5-4B GGUF)와 llama.cpp 빌드는 확보했으나 **Rust 어댑터 미작성**(`ort` load-dynamic, 80-bin Fbank, Supertonic 한국어 지원 확인, GGUF ASR 런타임 필요). **발견:** Cohere Nano는 ONNX가 아니라 **GGUF만 배포** → 명세의 `ort` 가정이 틀림(ggml 계열 런타임 필요) |
+| M3/M4 | **실제 ASR: Cohere Transcribe 2 Nano Q4_K_M** (`transcribe.cpp` 소스 빌드, `TranscribeCliAsr` 서브프로세스) | ✅ | 호출당 ≈0.3 s(4.9 s 오디오). 숫자 출력(`10시`)은 참조와 같은 규칙으로 한글화 후 비교. **실제 TTS→실제 ASR→CascadeVerifier:** 정상 합성 3문장 CER 0.0 → Pass, 다른 문장 참조 → Fail(CER 87.5%) (`tests/live_cascade.rs`, 수동 `--ignored`) |
+| M3 | **엔드투엔드 실제 빌드** `voxforge init → build --real → export` | ✅ | 3청크 한국어 → 3.7 s에 합성·검증 통과 → 실제 M4B(AAC)+SRT+LRC. 단 **다화자 보이스 매핑 미구현**(모든 화자가 `--voice` 하나), 화자 임베딩 검증은 CLI 미배선 |
+| M3 | Qwen3-TTS 어댑터 | ⛔ | 가중치(WeSpeaker ONNX, Supertonic ONNX, Nano GGUF, Qwen3.5-4B GGUF)와 llama.cpp 빌드는 확보했으나 **Rust 어댑터 미작성**(`ort` load-dynamic, 80-bin Fbank, Supertonic 한국어 지원 확인, GGUF ASR 런타임 필요). **발견:** Cohere Nano는 ONNX가 아니라 **GGUF만 배포** → 명세의 `ort` 가정이 틀림(ggml 계열 런타임 필요) |
 | M4 | **실제 LLM(Qwen3.5-4B Q4_K_M, llama.cpp, CPU 2스레드) 연결** | ✅ 연결 / ⛔ 품질 | `voxforge analyze`가 사이드카(가드 프로세스)·HTTP·JSON 파싱·레지스트리 반영까지 실동작. **측정 결과:** 73자 입력 1건에 ≈80 s(≈4 tok/s). 4B 모델은 `display_text`에 공백을 삽입하고 한 문장(`영희가 소리쳤다`)을 **누락**했으며 화자를 오귀속, 숫자 한글화 미수행 → 신규 `validate_against_source`(커버리지 86% < 90%)가 이를 잡아 **나레이터 폴백**으로 안전하게 처리. 즉 4B 단독으로는 다화자 분석 품질 부족(더 큰 모델 또는 문장 단위 분할 프롬프트 필요, 별도 eval 과제) |
 | M4 | ① 별칭 병합(`김철수`/`철수`/`김 대리` → 단일 `canonical_id`) | 🟡 | **canned JSON 3개 챕터**로 결정론 검증(레지스트리·별칭·환각 ID 격리). 실제 LLM이 이런 JSON을 *생성*하는 정확도는 ⛔(llama-server+모델 필요, 별도 eval) |
 | M4 | ② 타 화자 WAV → VoiceDrift Fail | 🟡 | MOCK 임베더(판정 로직만). 실제 WeSpeaker 임계값(0.62/0.52/마진 0.05) 보정은 ⛔ |
@@ -55,7 +57,7 @@
 
 * `recommend_stack`의 모델 ID 우선순위 목록(`qwen4_35b_iq3 → … → qwen35_4b_q4`)이 코드에 남아 있음 → 매니페스트의 `priority` 필드로 이관 필요(모델명은 데이터로만 둔다는 원칙 미완).
 * G2P는 형태소 정보가 필요한 용언 어간 뒤 경음화(`앉다→안따`) 등은 근사하지 않음(참조/가설 양쪽에 동일 적용되므로 CER 비교에는 영향 작음).
-* 실제 어댑터: LLM(Phase 1), Supertonic-3, WeSpeaker. 미연결: GGUF ASR(transcribe.cpp), Qwen3-TTS, CLI `build` 실엔진 배선(ASR 없이는 검증 단계가 비어 가짜 통과가 되므로 보류).
+* 실제 어댑터: LLM(Phase 1), Supertonic-3, WeSpeaker. 미연결: Qwen3-TTS(클로닝·VoiceDesign), 화자→보이스 매핑(`SynthRequest`에 speaker 정보 없음), CLI의 WeSpeaker 앵커 검증, `anchors`/`bench` 명령.
 * `ort`는 rc.15 + `load-dynamic`. 빌드 시 CDN 다운로드가 없고, 실행 시 `ORT_DYLIB_PATH`(또는 `init_runtime(Some(path))`)로 libonnxruntime.so를 지정한다. 추가 시 빌드가 ONNX Runtime 바이너리를 내려받으므로 **비기본 `onnx` feature**로 분리할 것(이 환경에서는 해당 CDN 접근을 검증하지 못함).
 * DSP의 `tail_energy_drop_abrupt`는 "끝이 큰 에너지로 끝나면 절단"으로 판정하므로, TTS 엔진이 말꼬리를 감쇠 없이 끝내면 오탐 가능 → 실제 엔진 연결 후 임계값 보정 필요.
 * 호흡 간격 1100ms(문단/장면 전환)는 챕터 끝에만 적용(발화 JSON에 장면 전환 플래그가 없음).

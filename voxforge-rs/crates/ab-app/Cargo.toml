@@ -25,6 +25,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 
+[features]
+onnx = ["ab-tts/onnx", "ab-verifier/onnx"]
+
 [lib]
 name = "ab_app"
 path = "src/lib.rs"

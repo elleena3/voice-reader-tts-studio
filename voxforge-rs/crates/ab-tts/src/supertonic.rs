@@ -34,6 +34,18 @@ struct Inner {
 pub struct SupertonicEngine {
     inner: Arc<Inner>,
     id: String,
+    default_voice: String,
+}
+
+impl SupertonicEngine {
+    /// `preset_voice`가 없는 요청에 쓸 보이스(기본 F1).
+    pub fn with_default_voice(mut self, v: &str) -> Result<Self> {
+        if !self.inner.styles.contains_key(v) {
+            bail!("알 수 없는 보이스 '{v}' (사용 가능: {:?})", self.voices());
+        }
+        self.default_voice = v.into();
+        Ok(self)
+    }
 }
 
 static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
@@ -115,7 +127,7 @@ impl SupertonicEngine {
             styles,
             steps,
         };
-        Ok(Self { inner: Arc::new(inner), id: "supertonic3".into() })
+        Ok(Self { inner: Arc::new(inner), id: "supertonic3".into(), default_voice: "F1".into() })
     }
 
     pub fn voices(&self) -> Vec<String> {
@@ -246,7 +258,7 @@ impl TtsEngine for SupertonicEngine {
     async fn synthesize(&self, req: &SynthRequest) -> Result<AudioBuffer> {
         let inner = self.inner.clone();
         let (text, lang, seed) = (req.text.clone(), req.lang.clone(), req.seed);
-        let voice = req.preset_voice.clone().unwrap_or_else(|| "F1".into());
+        let voice = req.preset_voice.clone().unwrap_or_else(|| self.default_voice.clone());
         // temperature 필드는 이 모델에 의미가 없다: 속도로 재해석하지 않고 기본 1.05 사용.
         tokio::task::spawn_blocking(move || inner.synth(&text, &lang, &voice, 1.05, seed)).await?
     }
