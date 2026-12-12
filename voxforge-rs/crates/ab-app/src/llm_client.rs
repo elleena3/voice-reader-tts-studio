@@ -58,26 +58,27 @@ impl LlmServer {
         }
     }
 
-    /// 한 윈도우를 분석. 실패(타임아웃/JSON 오류)는 1회 재시도 후 `Err`.
-    pub fn analyze_window(&self, registry_json: &str, window: &str, history_hint: &str) -> Result<LlmResponse> {
-        let system = build_phase1_prompt(registry_json);
-        let user = if history_hint.is_empty() { window.to_string() } else { format!("[직전 문맥(참고용, 출력 금지)]\n{history_hint}\n[분석 대상 원문]\n{window}") };
+    /// 번호 붙은 조각에 화자/감정 라벨을 받는다(원문은 코드가 분할하므로 LLM이 원문을 다시 쓰지 않는다). 실패는 1회 재시도 후 `Err`.
+    pub fn label_segments(&self, registry_json: &str, segments: &[Segment], history_hint: &str) -> Result<LabelResponse> {
+        let system = build_label_prompt(registry_json);
+        let list = segments.iter().enumerate().map(|(i, s)| format!("{i}. [{}] {}", if s.is_quote { "대사" } else { "지문" }, s.text)).collect::<Vec<_>>().join("\n");
+        let user = if history_hint.is_empty() { list } else { format!("[직전 문맥(참고용)]\n{history_hint}\n[라벨링 대상 조각]\n{list}") };
+        let chars: usize = segments.iter().map(|s| s.text.chars().count()).sum();
         let body = serde_json::json!({
             "messages": [{"role":"system","content":system},{"role":"user","content":user}],
             "response_format": {"type":"json_object"},
             "temperature": 0.1,
-            "max_tokens": (self.n_ctx as usize).saturating_sub(window.chars().count() + 900).clamp(256, 4096),
+            "max_tokens": ((segments.len() * 40 + 400).max(chars / 2)).clamp(256, 4096),
             "chat_template_kwargs": {"enable_thinking": false},
         });
         let mut last = anyhow!("미실행");
         for _ in 0..2 {
-            match http_request(self.port, "POST", "/v1/chat/completions", Some(&body.to_string()), Duration::from_secs(900)) {
+            match http_request(self.port, "POST", "/v1/chat/completions", Some(&body.to_string()), Duration::from_secs(1200)) {
                 Ok((200, resp)) => {
                     let v: serde_json::Value = serde_json::from_str(&resp)?;
-                    let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
-                    match parse_llm_json(content) {
+                    match parse_label_json(v["choices"][0]["message"]["content"].as_str().unwrap_or("")) {
                         Ok(r) => return Ok(r),
-                        Err(e) => last = anyhow!("LLM JSON 파싱 실패: {e}"),
+                        Err(e) => last = anyhow!("라벨 JSON 파싱 실패: {e}"),
                     }
                 }
                 Ok((code, resp)) => last = anyhow!("HTTP {code}: {}", resp.chars().take(200).collect::<String>()),

@@ -309,6 +309,123 @@ pub fn speaker_history_hint(prev: &[ScriptChunk], n: usize) -> String {
     prev.iter().rev().take(n).rev().map(|c| format!("{}: {}", c.speaker_id, c.text.display_text)).collect::<Vec<_>>().join("\n")
 }
 
+// ------------------------------------------------------------ 세그먼트 라벨링 방식 ----
+// 실측(Qwen3.5 4B/9B): 모델에게 원문을 "다시 써서 나누게" 하면 짧은 지문("영희가 소리쳤다.")을 통째로 누락한다.
+// 원문 분할은 코드가 결정론적으로 하고, LLM은 번호 붙은 조각에 화자/감정 라벨만 붙이게 한다 → 원문 커버리지가 구조적으로 100%.
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub text: String,
+    pub is_quote: bool,
+}
+
+/// 따옴표(" “ ”) 안/밖으로 분리하고, 따옴표 밖은 문장 단위로 쪼갠다. 원문 글자는 하나도 버리지 않는다(공백 정리 제외).
+pub fn segment_text(src: &str) -> Vec<Segment> {
+    let mut out = Vec::new();
+    let (mut cur, mut in_q) = (String::new(), false);
+    let flush_narr = |cur: &mut String, out: &mut Vec<Segment>| {
+        let mut sent = String::new();
+        for ch in cur.chars() {
+            sent.push(ch);
+            if matches!(ch, '.' | '!' | '?' | '…') && sent.chars().count() >= 6 {
+                out.push(Segment { text: std::mem::take(&mut sent).trim().to_string(), is_quote: false });
+            }
+        }
+        if sent.chars().any(|c| c.is_alphanumeric()) {
+            out.push(Segment { text: sent.trim().to_string(), is_quote: false });
+        }
+        cur.clear();
+    };
+    for ch in src.chars() {
+        match ch {
+            '"' | '“' | '”' => {
+                if !in_q {
+                    flush_narr(&mut cur, &mut out);
+                    cur.push(ch);
+                    in_q = true;
+                } else {
+                    cur.push(ch);
+                    if cur.chars().any(|c| c.is_alphanumeric()) {
+                        out.push(Segment { text: cur.trim().to_string(), is_quote: true });
+                    }
+                    cur.clear();
+                    in_q = false;
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if in_q {
+        out.push(Segment { text: cur.trim().to_string(), is_quote: true });
+    } else {
+        flush_narr(&mut cur, &mut out);
+    }
+    out.retain(|s| s.text.chars().any(|c| c.is_alphanumeric()));
+    out
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SegmentLabel {
+    pub i: usize,
+    pub speaker_id: String,
+    #[serde(default)]
+    pub confidence: Option<f32>,
+    #[serde(default)]
+    pub emotion: Option<String>,
+    #[serde(default)]
+    pub monologue: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LabelResponse {
+    #[serde(default)]
+    pub character_updates: Vec<CharacterUpdate>,
+    #[serde(default)]
+    pub labels: Vec<SegmentLabel>,
+}
+
+pub fn parse_label_json(raw: &str) -> Result<LabelResponse> {
+    let start = raw.find('{').context("JSON 시작 '{' 없음")?;
+    let end = raw.rfind('}').context("JSON 끝 '}' 없음")?;
+    serde_json::from_str(&raw[start..=end]).context("라벨 JSON 파싱 실패")
+}
+
+pub fn build_label_prompt(registry_json: &str) -> String {
+    format!(
+        "당신은 소설 대사 화자 분석기다. 사용자가 번호가 붙은 조각 목록을 준다. 각 조각에 화자와 감정만 붙여 JSON 객체 하나로 출력한다. 원문은 절대 다시 쓰지 않는다.\n\
+스키마: {{\"character_updates\":[{{\"action\":\"new_character|add_alias\",\"canonical_id\":\"char_xxx\",\"display_name\":\"\",\"new_aliases\":[],\"gender\":\"male|female\",\"age_band\":\"30s\",\"voice_prompt\":\"\"}}],\
+\"labels\":[{{\"i\":0,\"speaker_id\":\"narrator 또는 canonical_id\",\"confidence\":0.0,\"emotion\":\"Neutral|Soft|Intense|Joyful|Tense\",\"monologue\":false}}]}}\n\
+규칙: 모든 조각 번호에 대해 label을 하나씩 낸다. 따옴표가 없는 조각(지문)은 speaker_id를 narrator로 한다. 따옴표 조각(대사)은 말한 인물의 canonical_id로 하고, 새 인물이면 character_updates에 new_character로 등록한다(성별 추정 포함). \
+인물의 호칭·별칭은 새 인물을 만들지 말고 add_alias를 쓴다. 누가 말했는지 확실하지 않으면 confidence를 0.5 이하로 낮춘다.\n기존 인물 레지스트리: {registry_json}"
+    )
+}
+
+/// 세그먼트 + 라벨 → `LlmResponse`. 라벨이 없는 조각은 지문=나레이터(1.0), 대사=확신 0(모호 화자)로 처리한다.
+pub fn assemble_response(segments: &[Segment], resp: &LabelResponse) -> LlmResponse {
+    let by_i: HashMap<usize, &SegmentLabel> = resp.labels.iter().map(|l| (l.i, l)).collect();
+    let utterances = segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let l = by_i.get(&i);
+            let (speaker, conf) = match (l, seg.is_quote) {
+                (Some(l), _) => (l.speaker_id.clone(), l.confidence.unwrap_or(0.8)),
+                (None, false) => (NARRATOR_ID.to_string(), 1.0),
+                (None, true) => (AMBIGUOUS_ID.to_string(), 0.0),
+            };
+            // 지문인데 모델이 인물로 라벨링했다면 나레이터로 교정(지문은 항상 나레이터)
+            let (speaker, conf) = if !seg.is_quote && speaker != NARRATOR_ID { (NARRATOR_ID.to_string(), 1.0) } else { (speaker, conf) };
+            Utterance {
+                speaker_id: speaker, speaker_confidence: conf, lang: "ko".into(),
+                emotion: l.and_then(|l| l.emotion.clone()).unwrap_or_else(|| "Neutral".into()),
+                is_monologue: l.is_some_and(|l| l.monologue), continuation: false,
+                display_text: seg.text.clone(), context_normalized_text: None,
+            }
+        })
+        .collect();
+    LlmResponse { character_updates: resp.character_updates.clone(), utterances }
+}
+
 // ------------------------------------------------------------ 환각/변조 검증 ----
 
 fn squash(s: &str) -> String {
@@ -449,5 +566,23 @@ mod tests {
         assert_eq!(f.utterances.iter().map(|u| squash(&u.display_text)).collect::<String>(), squash(src));
         assert!(window_chars_for_ctx(4096) < 1200 && window_chars_for_ctx(8192) > window_chars_for_ctx(4096));
         assert!(build_phase1_prompt("[]").contains("한 글자도 바꾸지"));
+    }
+
+    #[test]
+    fn segmenting_never_drops_text_and_assembly_defaults_are_safe() {
+        let src = "김 대리는 서둘러 말했다. \"철수야, 어서 와!\" 영희가 소리쳤다. \"나는 먼저 갈게.\"";
+        let segs = segment_text(src);
+        assert_eq!(segs.iter().map(|s| s.is_quote).collect::<Vec<_>>(), [false, true, false, true], "{segs:?}");
+        let joined: String = segs.iter().map(|s| s.text.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).collect();
+        assert_eq!(joined, src.chars().filter(|c| c.is_alphanumeric()).collect::<String>());
+        // 모델이 일부 라벨을 빠뜨리거나 지문을 인물로 잘못 라벨링해도 안전하게 보정
+        let lr = parse_label_json(r#"{"labels":[{"i":2,"speaker_id":"char_x","confidence":0.9},{"i":3,"speaker_id":"char_y","confidence":0.9}]}"#).unwrap();
+        let r = assemble_response(&segs, &lr);
+        assert_eq!(r.utterances[0].speaker_id, "narrator");
+        assert_eq!(r.utterances[1].speaker_id, AMBIGUOUS_ID); // 누락된 대사 → 모호 화자
+        assert_eq!(r.utterances[2].speaker_id, "narrator"); // 지문은 항상 나레이터
+        assert_eq!(r.utterances[3].speaker_id, "char_y");
+        let (w, cov) = validate_against_source(src, &mut r.clone());
+        assert!(w.is_empty() && cov > 0.99, "{w:?} {cov}");
     }
 }

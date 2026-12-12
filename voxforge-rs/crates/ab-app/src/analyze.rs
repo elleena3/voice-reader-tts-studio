@@ -42,29 +42,20 @@ pub async fn run_analyze(project: &Path, llm: &LlmServer, verbosity: MathVerbosi
             let registry = db.list_characters().await?;
             let hint = speaker_history_hint(&prev, 3);
             progress(&format!("챕터 {ch} 윈도우 {} ({}자)", st.windows, source.chars().count()));
-            let mut resp = match llm.analyze_window(&registry_prompt_json(&registry), &source, &hint) {
-                Ok(mut r) => {
-                    let (warn, cov) = validate_against_source(&source, &mut r);
-                    st.quarantined_utterances += warn.len();
-                    if cov < MIN_COVERAGE {
-                        progress(&format!("  커버리지 {:.0}% < {:.0}% → 나레이터 폴백", cov * 100.0, MIN_COVERAGE * 100.0));
-                        for u in &r.utterances {
-                            progress(&format!("    [{}] {}", u.speaker_id, u.display_text));
-                        }
-                        None
-                    } else {
-                        Some(r)
-                    }
-                }
+            // 원문 분할은 코드가 한다(누락 불가). LLM 실패 시: 지문=나레이터, 대사=모호 화자로 안전 폴백.
+            let segments = segment_text(&source);
+            let labels = match llm.label_segments(&registry_prompt_json(&registry), &segments, &hint) {
+                Ok(r) => r,
                 Err(e) => {
-                    progress(&format!("  LLM 실패({e}) → 나레이터 폴백"));
-                    None
+                    progress(&format!("  LLM 실패({e}) → 라벨 없이 폴백(대사는 모호 화자)"));
+                    st.fallback_windows += 1;
+                    LabelResponse { character_updates: vec![], labels: vec![] }
                 }
             };
-            if resp.is_none() {
-                st.fallback_windows += 1;
-            }
-            let r = resp.get_or_insert_with(|| narrator_fallback(&source));
+            let mut resp = assemble_response(&segments, &labels);
+            let (warn, _) = validate_against_source(&source, &mut resp);
+            st.quarantined_utterances += warn.len();
+            let r = &resp;
             let chunks = ingest_llm_response(&db, ch, seq, r, verbosity).await?;
             seq += chunks.len() as u32;
             st.chunks += chunks.len();
